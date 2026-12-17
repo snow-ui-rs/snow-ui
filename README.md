@@ -400,3 +400,7 @@ clia.cc
 [SnowUI首发：Rust界面写一次，六端跑Windows、macOS、Android](https://www.toutiao.com/article/7693131471225192994/)
 
 [Snow UI: un framework de interfaces en Rust que ve la UI como un mundo de objetos](https://programacion.net/articulo/snow-ui-un-framework-de-interfaces-en-rust-que-ve-la-ui-como-un-mundo-de-objetos_4446#google_vignette)
+
+[Rustで真のクロスプラットフォームを実現するか？新着UIフレームワーク「Snow UI」を読み解く](https://note.com/h3adeu/n/n6202be4008ec)
+
+[Achieving True Cross-Platform with Rust? Decoding the New UI Framework 'Snow UI'](https://note.com/h3adeu/n/n6202be4008ec?hl=en)
