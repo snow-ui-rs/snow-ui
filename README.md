@@ -39,6 +39,30 @@ Windows, macOS, Linux, Android, iOS, Web
 
 On Web, Snow UI currently renders to the browser's DOM rather than drawing its own UI. The `wasm32` renderer creates standard HTML elements and updates them as state changes. This is intentional: expected user interactions such as text input and editing, text selection, scrolling, and accessibility rely on the browser's DOM semantics and native controls. Recreating them in a custom drawing backend would mean rebuilding behavior users already expect from the browser. Desktop and mobile native targets continue to use Masonry.
 
+## Widget identity and rendering
+
+- Construct a new widget for an independent control. Cloning a widget preserves its
+  `WidgetId`. A cloned `Switch` shares its selection, and a cloned `TextInput`
+  shares its value. Use `..Switch::default()` in struct literals, set `active`
+  for the initial branch, then use `switch_to` and `active_index` at runtime.
+- On desktop and Web, `State::set`, `State::update` and `Switch::switch_to`
+  schedule a refresh. Multiple pending writes share a refresh. A raw
+  `borrow_mut()` guard does not schedule one. A refresh checks mounted bindings
+  and writes only changed values. Clock ticks check only mounted clocks.
+- Switching branches releases the outgoing platform widgets and DOM listeners.
+  The world retains the branch models, including input values and nested switch
+  selections. Returning to a branch creates fresh platform widgets. Focus and
+  selection inside that branch are transient. Unaffected controls stay mounted.
+  Form reset restores the initial values of visible fields only.
+- Handlers and timers created in the `launch` builder live until the native
+  window closes or a new Web launch replaces the world. Hiding a branch does
+  not stop its application-level handlers. Use `IntervalTimer::stop` to stop
+  a timer earlier.
+- Use `widget.id.update_id()` with `World::apply_update`. Nonzero model IDs
+  from `SnowNode` and `SnowComponent` survive conversion. Choose unique
+  update IDs within a world. Zero requests a recursive update of the given
+  control type. Click dispatch uses the widget's own `WidgetId`.
+
 ## Example: A lovely girl
 
 A minimal example demonstrating a virtual world and a typical element with attributes and actions.

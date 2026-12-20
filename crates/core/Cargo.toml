@@ -65,3 +65,6 @@ path = "../../examples/click.rs"
 [[example]]
 name = "login"
 path = "../../examples/login.rs"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"

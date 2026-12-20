@@ -6,12 +6,19 @@ use masonry::widgets::Flex;
 use crate::elements::Element;
 use crate::object::Object;
 use crate::types::WidgetId;
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicUsize, Ordering},
+};
 
 #[derive(Debug, Clone)]
 pub struct Switch {
     pub id: WidgetId,
     pub children: Vec<Object>,
+    /// Initial branch. Use switch_to after construction to update all clones.
     pub active: usize,
+    #[doc(hidden)]
+    pub selection: Arc<OnceLock<AtomicUsize>>,
 }
 
 impl Default for Switch {
@@ -20,22 +27,9 @@ impl Default for Switch {
             id: WidgetId::new(),
             children: Vec::new(),
             active: 0,
+            selection: Default::default(),
         }
     }
-}
-
-fn shared_active_states() -> &'static std::sync::Mutex<std::collections::HashMap<u64, usize>> {
-    static STATES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, usize>>> =
-        std::sync::OnceLock::new();
-    STATES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-}
-
-fn state_key(children: &[Object]) -> u64 {
-    use std::hash::{Hash, Hasher};
-
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    format!("{children:?}").hash(&mut hasher);
-    hasher.finish()
 }
 
 impl Switch {
@@ -46,19 +40,17 @@ impl Switch {
             idx.min(self.children.len() - 1)
         };
         self.active = active;
-        shared_active_states()
-            .lock()
-            .unwrap()
-            .insert(state_key(&self.children), active);
+        self.selection
+            .get_or_init(|| AtomicUsize::new(active))
+            .store(active, Ordering::Relaxed);
+        crate::request_render_refresh_for_active_window();
     }
 
     pub fn active_index(&self) -> usize {
-        shared_active_states()
-            .lock()
-            .unwrap()
-            .get(&state_key(&self.children))
-            .copied()
-            .unwrap_or(self.active)
+        self.selection
+            .get()
+            .map_or(self.active, |index| index.load(Ordering::Relaxed))
+            .min(self.children.len().saturating_sub(1))
     }
 
     #[cfg(not(target_arch = "wasm32"))]

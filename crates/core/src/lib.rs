@@ -9,6 +9,7 @@ pub mod event_bus;
 pub mod handler;
 mod launch_scope;
 pub mod layout;
+mod mount;
 pub mod object;
 pub mod runtime;
 pub mod server_api;
@@ -67,14 +68,31 @@ static ACTIVE_WINDOW_ID: std::sync::OnceLock<masonry_winit::app::WindowId> =
     std::sync::OnceLock::new();
 
 #[cfg(not(target_arch = "wasm32"))]
+static REFRESH_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub(crate) fn request_render_refresh_for_active_window() {
-    let (Some(proxy), Some(window_id)) = (EVENT_LOOP_PROXY.get(), ACTIVE_WINDOW_ID.get()) else {
-        return;
-    };
-    let _ = proxy.send_event(masonry_winit::app::MasonryUserEvent::AsyncAction(
-        *window_id,
-        Box::new(RenderRefresh),
-    ));
+    #[cfg(target_arch = "wasm32")]
+    crate::web::request_render_refresh();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::atomic::Ordering;
+        let (Some(proxy), Some(window_id)) = (EVENT_LOOP_PROXY.get(), ACTIVE_WINDOW_ID.get())
+        else {
+            return;
+        };
+        if REFRESH_PENDING.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        if proxy
+            .send_event(masonry_winit::app::MasonryUserEvent::AsyncAction(
+                *window_id,
+                Box::new(RenderRefresh),
+            ))
+            .is_err()
+        {
+            REFRESH_PENDING.store(false, Ordering::Release);
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -102,7 +120,10 @@ pub fn run_async<F>(future: F)
 where
     F: std::future::Future<Output = ()> + 'static,
 {
-    crate::runtime::run(future);
+    crate::runtime::run(async move {
+        future.await;
+        crate::web::request_render_refresh();
+    });
 }
 
 // Pulled in by the old-day convenient prelude and `register_handler!` macro flow.
@@ -235,126 +256,33 @@ pub mod prelude {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run_masonry_window(world: World) {
-    use masonry::core::{CollectionWidget, ErasedAction, WidgetId, WidgetTag};
+    use masonry::core::{ErasedAction, WidgetId};
     use masonry::dpi::LogicalSize;
-    use masonry::widgets::{ButtonPress, Label};
-    use masonry::widgets::{Flex, TextAction, TextArea};
+    use masonry::widgets::{ButtonPress, TextAction};
     use masonry_winit::app::{AppDriver, DriverCtx, EventLoop, NewWindow, WindowId};
     use masonry_winit::winit::window::Window;
 
+    use crate::mount::Region;
+    use crate::object::Native;
+
     struct LaunchDriver {
         window_id: WindowId,
-        world: World,
-        native_tags: crate::object::NativeTags,
-        switch_indices: Vec<usize>,
+        region: Region<Native>,
+        clock: Option<runtime::Interval>,
     }
 
     impl LaunchDriver {
-        fn refresh_leaf_widgets(
-            &self,
-            window_id: WindowId,
-            ctx: &mut DriverCtx<'_>,
-            update_text: bool,
-            update_buttons: bool,
-            update_clocks: bool,
-        ) {
-            let mut text_values = Vec::new();
-            let mut button_values = Vec::new();
-            let mut clock_values = Vec::new();
-            self.world.root.native_text_values(
-                &mut text_values,
-                &mut button_values,
-                &mut clock_values,
-            );
-            if update_text {
-                for (tag, value) in self.native_tags.text.iter().zip(text_values) {
-                    ctx.render_root(window_id)
-                        .edit_widget_with_tag(*tag, |mut label| {
-                            Label::set_text(&mut label, value);
-                        });
-                }
+        fn sync_clock(&mut self) {
+            if self.region.has_clocks() {
+                self.clock.get_or_insert_with(|| {
+                    runtime::interval(
+                        std::time::Duration::from_secs(1),
+                        request_clock_refresh_for_active_window,
+                    )
+                });
+            } else {
+                self.clock = None;
             }
-            if update_buttons {
-                for (tag, value) in self.native_tags.button.iter().zip(button_values) {
-                    ctx.render_root(window_id)
-                        .edit_widget_with_tag(*tag, |mut label| {
-                            Label::set_text(&mut label, value);
-                        });
-                }
-            }
-            if update_clocks {
-                for (tag, value) in self.native_tags.clock.iter().zip(clock_values) {
-                    ctx.render_root(window_id)
-                        .edit_widget_with_tag(*tag, |mut label| {
-                            Label::set_text(&mut label, value);
-                        });
-                }
-            }
-        }
-
-        fn refresh_root(&mut self, window_id: WindowId, ctx: &mut DriverCtx<'_>) {
-            let (text_count, button_count, clock_count) = self.world.root.native_tag_counts();
-            let mut click_ids = Vec::new();
-            self.world.root.native_interactive_ids(&mut click_ids);
-            let mut input_states = Vec::new();
-            self.world.root.native_input_states(&mut input_states);
-            self.native_tags = crate::object::NativeTags {
-                text: (0..text_count)
-                    .map(|_| WidgetTag::<Label>::unique())
-                    .collect(),
-                button: (0..button_count)
-                    .map(|_| WidgetTag::<Label>::unique())
-                    .collect(),
-                click: click_ids
-                    .into_iter()
-                    .map(|id| (WidgetTag::<masonry::widgets::Button>::unique(), id))
-                    .collect(),
-                input: input_states
-                    .into_iter()
-                    .map(|state| (WidgetTag::<TextArea<true>>::unique(), state))
-                    .collect(),
-                clock: (0..clock_count)
-                    .map(|_| WidgetTag::<Label>::unique())
-                    .collect(),
-                reset: (0..self.world.root.native_reset_count())
-                    .map(|_| WidgetTag::unique())
-                    .collect(),
-                form: (0..self.world.root.native_form_count())
-                    .map(|_| WidgetTag::unique())
-                    .collect(),
-            };
-            let mut next_text = 0;
-            let mut next_button = 0;
-            let mut next_click = 0;
-            let mut next_input = 0;
-            let mut next_clock = 0;
-            let mut next_reset = 0;
-            let mut next_form = 0;
-            let rebuilt = self
-                .world
-                .root
-                .build_masonry_widget_with_native_tags(
-                    &self.native_tags,
-                    &mut next_text,
-                    &mut next_button,
-                    &mut next_click,
-                    &mut next_input,
-                    &mut next_clock,
-                    &mut next_reset,
-                    &mut next_form,
-                )
-                .erased();
-            ctx.render_root(window_id).edit_layer(0, |mut root| {
-                let mut flex = root.downcast::<Flex>();
-                while flex.widget.len() > 0 {
-                    Flex::remove(&mut flex, 0);
-                }
-                Flex::add_fixed(&mut flex, rebuilt);
-            });
-            self.switch_indices.clear();
-            self.world
-                .root
-                .switch_active_indices(&mut self.switch_indices);
         }
     }
 
@@ -366,172 +294,31 @@ fn run_masonry_window(world: World) {
             widget_id: WidgetId,
             action: ErasedAction,
         ) {
-            debug_assert_eq!(window_id, self.window_id, "unknown window");
-
+            debug_assert_eq!(window_id, self.window_id);
             if let Some(TextAction::Changed(value) | TextAction::Entered(value)) =
                 action.downcast_ref::<TextAction>()
             {
-                if let Some((_, state)) = self.native_tags.input.iter().find(|(tag, _)| {
-                    ctx.render_root(window_id)
-                        .get_widget_with_tag(*tag)
-                        .is_some_and(|widget| widget.id() == widget_id)
-                }) {
-                    state.set(value.clone());
-                }
-                return;
-            }
-
-            if action.is::<ButtonPress>() {
-                let is_reset = self.native_tags.reset.iter().any(|tag| {
-                    ctx.render_root(window_id)
-                        .get_widget_with_tag(*tag)
-                        .is_some_and(|widget| widget.id() == widget_id)
+                self.region.find(&mut |region| {
+                    let input = region.inputs.iter_mut().find(|input| {
+                        ctx.render_root(window_id)
+                            .get_widget_with_tag(input.handle)
+                            .is_some_and(|widget| widget.id() == widget_id)
+                    })?;
+                    input.edit(value.clone());
+                    Some(())
                 });
-                if is_reset {
-                    let reset_index =
-                        self.native_tags
-                            .reset
-                            .iter()
-                            .enumerate()
-                            .find_map(|(index, tag)| {
-                                ctx.render_root(window_id)
-                                    .get_widget_with_tag(*tag)
-                                    .is_some_and(|widget| widget.id() == widget_id)
-                                    .then_some(index)
-                            });
-                    if let Some(reset_index) = reset_index {
-                        let form_index = reset_index;
-                        let mut reset_index = reset_index;
-                        if let Some(form) =
-                            self.world.root.native_form_at_reset_index(&mut reset_index)
-                        {
-                            if let Object::Element(Element::Form(form_widget)) = &form {
-                                crate::trigger_click_handler(form_widget.reset_button.id);
-                            }
-                            let mut target = form_index;
-                            let mut next_text = 0;
-                            let mut next_button = 0;
-                            let mut next_click = 0;
-                            let mut next_input = 0;
-                            let mut next_clock = 0;
-                            let mut next_reset = 0;
-                            let offsets = self.world.root.native_form_tag_offsets(
-                                &mut target,
-                                &mut next_text,
-                                &mut next_button,
-                                &mut next_click,
-                                &mut next_input,
-                                &mut next_clock,
-                                &mut next_reset,
-                            );
-                            if let Some((
-                                text_offset,
-                                button_offset,
-                                click_offset,
-                                input_offset,
-                                clock_offset,
-                                reset_offset,
-                            )) = offsets
-                            {
-                                let (text_count, button_count, clock_count) =
-                                    form.native_tag_counts();
-                                let local_tags = crate::object::NativeTags {
-                                    text: (0..text_count)
-                                        .map(|_| WidgetTag::<Label>::unique())
-                                        .collect(),
-                                    button: (0..button_count)
-                                        .map(|_| WidgetTag::<Label>::unique())
-                                        .collect(),
-                                    click: {
-                                        let mut ids = Vec::new();
-                                        form.native_interactive_ids(&mut ids);
-                                        ids.into_iter()
-                                            .map(|id| {
-                                                (
-                                                    WidgetTag::<masonry::widgets::Button>::unique(),
-                                                    id,
-                                                )
-                                            })
-                                            .collect()
-                                    },
-                                    input: {
-                                        let mut states = Vec::new();
-                                        form.native_input_states(&mut states);
-                                        states
-                                            .into_iter()
-                                            .map(|state| {
-                                                (WidgetTag::<TextArea<true>>::unique(), state)
-                                            })
-                                            .collect()
-                                    },
-                                    clock: (0..clock_count)
-                                        .map(|_| WidgetTag::<Label>::unique())
-                                        .collect(),
-                                    reset: (0..form.native_reset_count())
-                                        .map(|_| WidgetTag::unique())
-                                        .collect(),
-                                    form: (0..form.native_form_count().saturating_sub(1))
-                                        .map(|_| WidgetTag::unique())
-                                        .collect(),
-                                };
-                                let mut local_text = 0;
-                                let mut local_button = 0;
-                                let mut local_click = 0;
-                                let mut local_input = 0;
-                                let mut local_clock = 0;
-                                let mut local_reset = 0;
-                                let mut local_form = 0;
-                                if let Some(rebuilt) = form
-                                    .build_masonry_form_contents_with_native_tags(
-                                        &local_tags,
-                                        &mut local_text,
-                                        &mut local_button,
-                                        &mut local_click,
-                                        &mut local_input,
-                                        &mut local_clock,
-                                        &mut local_reset,
-                                        &mut local_form,
-                                    )
-                                {
-                                    let form_tag = self.native_tags.form[form_index];
-                                    ctx.render_root(window_id).edit_widget_with_tag(
-                                        form_tag,
-                                        |mut form_widget| {
-                                            while form_widget.widget.len() > 0 {
-                                                Flex::remove(&mut form_widget, 0);
-                                            }
-                                            Flex::add_fixed(&mut form_widget, rebuilt);
-                                        },
-                                    );
-                                    self.native_tags.text[text_offset..text_offset + text_count]
-                                        .clone_from_slice(&local_tags.text);
-                                    self.native_tags.button
-                                        [button_offset..button_offset + button_count]
-                                        .clone_from_slice(&local_tags.button);
-                                    self.native_tags.click
-                                        [click_offset..click_offset + local_tags.click.len()]
-                                        .clone_from_slice(&local_tags.click);
-                                    self.native_tags.input
-                                        [input_offset..input_offset + local_tags.input.len()]
-                                        .clone_from_slice(&local_tags.input);
-                                    self.native_tags.clock
-                                        [clock_offset..clock_offset + clock_count]
-                                        .clone_from_slice(&local_tags.clock);
-                                    self.native_tags.reset
-                                        [reset_offset..reset_offset + local_tags.reset.len()]
-                                        .clone_from_slice(&local_tags.reset);
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    if let Some((_, id)) = self.native_tags.click.iter().find(|(tag, _)| {
+            } else if action.is::<ButtonPress>() {
+                let id = self.region.find(&mut |region| {
+                    region.platform.clicks.iter().find_map(|(tag, id)| {
                         ctx.render_root(window_id)
                             .get_widget_with_tag(*tag)
                             .is_some_and(|widget| widget.id() == widget_id)
-                    }) {
-                        crate::trigger_click_handler(*id);
-                    }
+                            .then_some(*id)
+                    })
+                });
+                if let Some(id) = id {
+                    crate::trigger_click_handler(id);
+                    request_render_refresh_for_active_window();
                 }
             }
         }
@@ -542,97 +329,34 @@ fn run_masonry_window(world: World) {
             ctx: &mut DriverCtx<'_>,
             action: ErasedAction,
         ) {
+            let renderer = ctx.render_root(window_id);
             if action.is::<RenderRefresh>() {
-                let mut current_switch_indices = Vec::new();
-                self.world
-                    .root
-                    .switch_active_indices(&mut current_switch_indices);
-                if current_switch_indices != self.switch_indices {
-                    self.refresh_root(window_id, ctx);
-                } else {
-                    self.refresh_leaf_widgets(window_id, ctx, true, true, false);
-                }
+                REFRESH_PENDING.store(false, std::sync::atomic::Ordering::Release);
+                self.region.refresh(renderer);
+                self.sync_clock();
             } else if action.is::<ClockRefresh>() {
-                self.refresh_leaf_widgets(window_id, ctx, false, false, true);
+                self.region.tick(renderer);
             }
         }
     }
 
-    let (text_count, button_count, clock_count) = world.root.native_tag_counts();
-    let mut click_ids = Vec::new();
-    world.root.native_interactive_ids(&mut click_ids);
-    let mut input_states = Vec::new();
-    world.root.native_input_states(&mut input_states);
-    let native_tags = crate::object::NativeTags {
-        text: (0..text_count)
-            .map(|_| WidgetTag::<Label>::unique())
-            .collect(),
-        button: (0..button_count)
-            .map(|_| WidgetTag::<Label>::unique())
-            .collect(),
-        click: click_ids
-            .into_iter()
-            .map(|id| (WidgetTag::<masonry::widgets::Button>::unique(), id))
-            .collect(),
-        input: input_states
-            .into_iter()
-            .map(|state| (WidgetTag::<TextArea<true>>::unique(), state))
-            .collect(),
-        clock: (0..clock_count)
-            .map(|_| WidgetTag::<Label>::unique())
-            .collect(),
-        reset: (0..world.root.native_reset_count())
-            .map(|_| WidgetTag::unique())
-            .collect(),
-        form: (0..world.root.native_form_count())
-            .map(|_| WidgetTag::unique())
-            .collect(),
-    };
-    let mut next_text = 0;
-    let mut next_button = 0;
-    let mut next_click = 0;
-    let mut next_input = 0;
-    let mut next_clock = 0;
-    let mut next_reset = 0;
-    let mut next_form = 0;
-    let main_widget = world
-        .root
-        .build_masonry_widget_with_native_tags(
-            &native_tags,
-            &mut next_text,
-            &mut next_button,
-            &mut next_click,
-            &mut next_input,
-            &mut next_clock,
-            &mut next_reset,
-            &mut next_form,
-        )
-        .erased();
-    let mut switch_indices = Vec::new();
-    world.root.switch_active_indices(&mut switch_indices);
-
+    let mut region = Region::default();
+    let main_widget = world.root.mount_native(&mut region).erased();
     let event_loop = EventLoop::with_user_event().build().unwrap();
     let _ = EVENT_LOOP_PROXY.set(event_loop.create_proxy());
     let _ = ACTIVE_WINDOW_ID.set(WindowId::next());
-    let _clock = world.root.has_text_clock().then(|| {
-        crate::runtime::interval(
-            std::time::Duration::from_secs(1),
-            request_clock_refresh_for_active_window,
-        )
-    });
-
     let window_size = LogicalSize::new(500.0, 300.0);
     let window_attributes = Window::default_attributes()
         .with_title("Snow UI")
         .with_resizable(true)
         .with_min_inner_size(window_size);
 
-    let driver = LaunchDriver {
+    let mut driver = LaunchDriver {
         window_id: *ACTIVE_WINDOW_ID.get().unwrap(),
-        world: world.clone(),
-        native_tags,
-        switch_indices,
+        region,
+        clock: None,
     };
+    driver.sync_clock();
 
     masonry_winit::app::run_with(
         event_loop,

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -7,190 +7,89 @@ use web_sys::{Document, Element, Event, HtmlInputElement};
 use crate::elements::Element as SnowElement;
 use crate::object::{Object, World};
 
+use crate::mount::{Binding, Platform, Region, Render};
+
+#[derive(Default)]
+struct Web {
+    listeners: Vec<Listener>,
+}
+
+impl Platform for Web {
+    type Slot = Element;
+    type Label = Element;
+    type Input = HtmlInputElement;
+}
+
+struct Dom;
+
+impl Render<Web> for Dom {
+    fn replace(&mut self, slot: &Element, child: Option<&Object>, region: &mut Region<Web>) {
+        let document = slot
+            .owner_document()
+            .expect("mounted switch has a document");
+        let next = child.map(|object| render_object(&document, object, region));
+        slot.set_text_content(None);
+        if let Some(next) = next {
+            slot.append_child(&next)
+                .expect("failed to mount switch child");
+        }
+    }
+
+    fn label(&mut self, node: &Element, value: &str) {
+        node.set_text_content(Some(value));
+    }
+
+    fn input(&mut self, input: &HtmlInputElement, value: &str) {
+        if input.value() != value {
+            input.set_value(value);
+        }
+    }
+}
+
 thread_local! {
-    static RENDER_REFRESH: RefCell<Option<Box<dyn Fn()>>> = RefCell::new(None);
+    static REFRESH_PENDING: Cell<bool> = const { Cell::new(false) };
+    static DATA: RefCell<Option<crate::Data>> = const { RefCell::new(None) };
+    static MOUNT: RefCell<Region<Web>> = RefCell::new(Region::default());
     static CLOCK: RefCell<Option<crate::runtime::Interval>> = const { RefCell::new(None) };
-    static LISTENERS: RefCell<Vec<Listener>> = const { RefCell::new(Vec::new()) };
-    static RENDERED_SWITCH_INDICES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
 pub fn launch_world(world: World) {
-    let world_for_refresh = world.clone();
-    RENDER_REFRESH.with(|refresh| {
-        *refresh.borrow_mut() = Some(Box::new(move || refresh_world(&world_for_refresh)));
-    });
-    configure_clock_refresh(&world);
-    render_world(&world);
-    let mut switch_indices = Vec::new();
-    world.root.switch_active_indices(&mut switch_indices);
-    RENDERED_SWITCH_INDICES.with(|rendered| *rendered.borrow_mut() = switch_indices);
+    let mut region = Region::default();
+    render_world(&world, &mut region);
+    DATA.set(Some(world.data));
+    MOUNT.set(region);
+    sync_clock();
 }
 
-fn configure_clock_refresh(world: &World) {
-    let mut clocks = Vec::new();
-    collect_web_clock_values(&world.root, &mut clocks);
-    CLOCK.with(|clock| {
-        *clock.borrow_mut() = (!clocks.is_empty()).then(|| {
-            let world = world.clone();
-            crate::runtime::interval(std::time::Duration::from_secs(1), move || {
-                refresh_clocks(&world)
-            })
-        });
+fn sync_clock() {
+    let active = MOUNT.with_borrow(Region::has_clocks);
+    CLOCK.with_borrow_mut(|clock| {
+        if active {
+            clock.get_or_insert_with(|| {
+                crate::runtime::interval(std::time::Duration::from_secs(1), || {
+                    MOUNT.with_borrow_mut(|region| region.tick(&mut Dom));
+                })
+            });
+        } else {
+            *clock = None;
+        }
     });
 }
 
 pub(crate) fn request_render_refresh() {
-    RENDER_REFRESH.with(|refresh| {
-        if let Some(render) = refresh.borrow().as_ref() {
-            render();
-        }
-    });
-}
-
-fn refresh_clocks(world: &World) {
-    let window = web_sys::window().expect("Snow UI requires a browser window");
-    let document = window
-        .document()
-        .expect("Snow UI requires a browser document");
-    let Some(root) = document.get_element_by_id("snow-root") else {
-        return;
-    };
-    let mut values = Vec::new();
-    collect_web_clock_values(&world.root, &mut values);
-    let clocks = root
-        .query_selector_all("[data-snow-clock]")
-        .expect("failed to find Snow UI clocks");
-    for (index, value) in values.iter().enumerate() {
-        if let Some(clock) = clocks
-            .item(index as u32)
-            .and_then(|node| node.dyn_into::<Element>().ok())
-        {
-            clock.set_text_content(Some(value));
-        }
+    if !REFRESH_PENDING.replace(true) {
+        crate::runtime::run(async {
+            REFRESH_PENDING.set(false);
+            MOUNT.with_borrow_mut(|region| region.refresh(&mut Dom));
+            sync_clock();
+        });
     }
 }
 
-fn refresh_world(world: &World) {
-    let mut switch_indices = Vec::new();
-    world.root.switch_active_indices(&mut switch_indices);
-    let structure_changed = RENDERED_SWITCH_INDICES.with(|rendered| {
-        let mut rendered = rendered.borrow_mut();
-        if *rendered == switch_indices {
-            false
-        } else {
-            *rendered = switch_indices;
-            true
-        }
-    });
-    if structure_changed {
-        configure_clock_refresh(world);
-        render_world(world);
-    } else {
-        refresh_text_nodes(world);
-    }
-}
-
-fn refresh_text_nodes(world: &World) {
-    let window = web_sys::window().expect("Snow UI requires a browser window");
-    let document = window
-        .document()
-        .expect("Snow UI requires a browser document");
-    let Some(root) = document.get_element_by_id("snow-root") else {
-        return;
-    };
-    let mut values = Vec::new();
-    collect_web_text_values(&world.root, &mut values);
-    let text_nodes = root
-        .query_selector_all("[data-snow-text]")
-        .expect("failed to find Snow UI text nodes");
-    for (index, value) in values.iter().enumerate() {
-        if let Some(node) = text_nodes
-            .item(index as u32)
-            .and_then(|node| node.dyn_into::<Element>().ok())
-        {
-            node.set_text_content(Some(value));
-        }
-    }
-}
-
-fn collect_web_text_values(object: &Object, values: &mut Vec<String>) {
-    let Object::Element(element) = object;
-    match element {
-        SnowElement::Text(text) => values.push(text.visible_text()),
-        SnowElement::Board(board) => {
-            for child in &board.children {
-                collect_web_text_values(child, values);
-            }
-        }
-        SnowElement::Card(card) => {
-            for child in &card.children {
-                collect_web_text_values(child, values);
-            }
-        }
-        SnowElement::Row(row) => {
-            for child in &row.children {
-                collect_web_text_values(child, values);
-            }
-        }
-        SnowElement::Form(form) => {
-            for child in &form.children {
-                collect_web_text_values(child, values);
-            }
-        }
-        SnowElement::Switch(switch_) => {
-            if let Some(child) = switch_.children.get(
-                switch_
-                    .active_index()
-                    .min(switch_.children.len().saturating_sub(1)),
-            ) {
-                collect_web_text_values(child, values);
-            }
-        }
-        SnowElement::TextClock(_)
-        | SnowElement::Button(_)
-        | SnowElement::TextInput(_)
-        | SnowElement::Girl(_) => {}
-    }
-}
-
-fn collect_web_clock_values(object: &Object, values: &mut Vec<String>) {
-    let Object::Element(element) = object;
-    match element {
-        SnowElement::TextClock(clock) => values.push(clock.visible_text()),
-        SnowElement::Board(board) => {
-            for child in &board.children {
-                collect_web_clock_values(child, values);
-            }
-        }
-        SnowElement::Card(card) => {
-            for child in &card.children {
-                collect_web_clock_values(child, values);
-            }
-        }
-        SnowElement::Row(row) => {
-            for child in &row.children {
-                collect_web_clock_values(child, values);
-            }
-        }
-        SnowElement::Form(form) => {
-            for child in &form.children {
-                collect_web_clock_values(child, values);
-            }
-        }
-        SnowElement::Switch(switch_) => {
-            if let Some(child) = switch_.children.get(
-                switch_
-                    .active_index()
-                    .min(switch_.children.len().saturating_sub(1)),
-            ) {
-                collect_web_clock_values(child, values);
-            }
-        }
-        SnowElement::Text(_)
-        | SnowElement::Button(_)
-        | SnowElement::TextInput(_)
-        | SnowElement::Girl(_) => {}
-    }
+// Finish the browser callback before a refresh can unmount its listener.
+fn click(id: crate::WidgetId) {
+    crate::trigger_click_handler(id);
+    request_render_refresh();
 }
 
 struct Listener {
@@ -208,40 +107,38 @@ impl Drop for Listener {
     }
 }
 
-fn listen(target: &Element, event: &'static str, callback: Closure<dyn FnMut(Event)>) {
+fn listen(
+    region: &mut Region<Web>,
+    target: &Element,
+    event: &'static str,
+    callback: Closure<dyn FnMut(Event)>,
+) {
     target
         .add_event_listener_with_callback(event, callback.as_ref().unchecked_ref())
         .expect("failed to register Snow UI event handler");
-    LISTENERS.with(|listeners| {
-        listeners.borrow_mut().push(Listener {
-            target: target.clone(),
-            event,
-            callback,
-        })
+    region.platform.listeners.push(Listener {
+        target: target.clone(),
+        event,
+        callback,
     });
 }
 
-fn render_world(world: &World) {
-    let window = web_sys::window().expect("Snow UI requires a browser window");
-    let document = window
-        .document()
-        .expect("Snow UI requires a browser document");
+fn render_world(world: &World, region: &mut Region<Web>) {
+    let document = web_sys::window().unwrap().document().unwrap();
     let root = document
         .get_element_by_id("snow-root")
-        .expect("Snow UI requires an element with id=\"snow-root\"");
-    LISTENERS.with(|listeners| listeners.borrow_mut().clear());
+        .expect("missing snow-root");
     while let Some(child) = root.first_child() {
         root.remove_child(&child)
             .expect("failed to clear snow-root");
     }
-    let mut button_index = 0;
-    root.append_child(&render_object(&document, &world.root, &mut button_index))
+    root.append_child(&render_object(&document, &world.root, region))
         .expect("failed to mount Snow UI root");
 }
 
-fn render_object(document: &Document, object: &Object, button_index: &mut usize) -> Element {
+fn render_object(document: &Document, object: &Object, region: &mut Region<Web>) -> Element {
     match object {
-        Object::Element(element) => render_element(document, element, button_index),
+        Object::Element(element) => render_element(document, element, region),
     }
 }
 
@@ -269,7 +166,7 @@ fn render_group(
     tag: &str,
     children: &[Object],
     horizontal: bool,
-    button_index: &mut usize,
+    region: &mut Region<Web>,
 ) -> Element {
     let element = document
         .create_element(tag)
@@ -284,31 +181,37 @@ fn render_group(
         .expect("failed to style Snow UI container");
     for child in children {
         element
-            .append_child(&render_object(document, child, button_index))
+            .append_child(&render_object(document, child, region))
             .expect("failed to append Snow UI child");
     }
     element
 }
 
-fn render_element(document: &Document, element: &SnowElement, button_index: &mut usize) -> Element {
+fn render_element(document: &Document, element: &SnowElement, region: &mut Region<Web>) -> Element {
     match element {
         SnowElement::Board(board) => {
-            let node = render_group(document, "div", &board.children, false, button_index);
+            let node = render_group(document, "div", &board.children, false, region);
             set_widget_id(&node, board.id);
             node
         }
         SnowElement::Card(card) => {
-            let node = render_group(document, "div", &card.children, false, button_index);
+            let node = render_group(document, "div", &card.children, false, region);
             set_widget_id(&node, card.id);
             node
         }
         SnowElement::Row(row) => {
-            let node = render_group(document, "div", &row.children, true, button_index);
+            let node = render_group(document, "div", &row.children, true, region);
             set_widget_id(&node, row.id);
             node
         }
         SnowElement::Text(text) => {
-            let element = element_with_text(document, "span", &text.visible_text());
+            let value = text.visible_text();
+            let element = element_with_text(document, "span", &value);
+            if text.state.is_some() {
+                region
+                    .labels
+                    .push(Binding::new(element.clone(), text.clone(), value));
+            }
             element
                 .set_attribute("data-snow-text", "")
                 .expect("failed to tag Snow UI text");
@@ -316,7 +219,11 @@ fn render_element(document: &Document, element: &SnowElement, button_index: &mut
             element
         }
         SnowElement::TextClock(clock) => {
-            let element = element_with_text(document, "span", &clock.visible_text());
+            let value = clock.visible_text();
+            let element = element_with_text(document, "span", &value);
+            region
+                .clocks
+                .push(Binding::new(element.clone(), clock.clone(), value));
             element
                 .set_attribute("data-snow-clock", "")
                 .expect("failed to tag Snow UI clock");
@@ -327,14 +234,12 @@ fn render_element(document: &Document, element: &SnowElement, button_index: &mut
             let button_element = element_with_text(document, "button", button.text);
             set_widget_id(&button_element, button.id);
             let widget_id = button.id;
-            *button_index += 1;
-            let callback =
-                Closure::<dyn FnMut(Event)>::new(move |_| crate::trigger_click_handler(widget_id));
-            listen(&button_element, "click", callback);
+            let callback = Closure::<dyn FnMut(Event)>::new(move |_| click(widget_id));
+            listen(region, &button_element, "click", callback);
             button_element
         }
         SnowElement::Form(form) => {
-            let form_element = render_group(document, "form", &form.children, false, button_index);
+            let form_element = render_group(document, "form", &form.children, false, region);
             set_widget_id(&form_element, form.id);
             let buttons = document
                 .create_element("div")
@@ -353,9 +258,9 @@ fn render_element(document: &Document, element: &SnowElement, button_index: &mut
                 .expect("failed to set Snow UI submit button type");
             let submit_id = form.submit_button.id;
             let submit_callback = Closure::<dyn FnMut(Event)>::new(move |_| {
-                crate::trigger_click_handler(submit_id);
+                click(submit_id);
             });
-            listen(&submit, "click", submit_callback);
+            listen(region, &submit, "click", submit_callback);
             buttons
                 .append_child(&submit)
                 .expect("failed to append Snow UI submit button");
@@ -363,16 +268,16 @@ fn render_element(document: &Document, element: &SnowElement, button_index: &mut
             let reset = element_with_text(document, "button", form.reset_button.text);
             set_widget_id(&reset, form.reset_button.id);
             reset
-                .set_attribute("type", "reset")
+                .set_attribute("type", "button")
                 .expect("failed to set Snow UI reset button type");
             reset
                 .set_attribute("value", form.reset_button.text)
                 .expect("failed to set Snow UI reset button value");
             let reset_id = form.reset_button.id;
             let reset_callback = Closure::<dyn FnMut(Event)>::new(move |_| {
-                crate::trigger_click_handler(reset_id);
+                click(reset_id);
             });
-            listen(&reset, "click", reset_callback);
+            listen(region, &reset, "click", reset_callback);
             buttons
                 .append_child(&reset)
                 .expect("failed to append Snow UI reset button");
@@ -415,11 +320,24 @@ fn render_element(document: &Document, element: &SnowElement, button_index: &mut
                 .dyn_into()
                 .expect("Snow UI input should be an HtmlInputElement");
             html_input.set_value(&current_value);
-            let value_state = input.value.clone();
+            region.inputs.push(Binding::new(
+                html_input.clone(),
+                input.value.clone(),
+                current_value,
+            ));
             let input_callback = Closure::<dyn FnMut(Event)>::new(move |_| {
-                value_state.set(html_input.value());
+                MOUNT.with_borrow_mut(|region| {
+                    region.find(&mut |part| {
+                        let binding = part
+                            .inputs
+                            .iter_mut()
+                            .find(|binding| binding.handle == html_input)?;
+                        binding.edit(html_input.value());
+                        Some(())
+                    });
+                });
             });
-            listen(&input_element, "input", input_callback);
+            listen(region, &input_element, "input", input_callback);
             wrapper
                 .append_child(&input_element)
                 .expect("failed to append Snow UI input");
@@ -430,15 +348,9 @@ fn render_element(document: &Document, element: &SnowElement, button_index: &mut
                 .create_element("div")
                 .expect("failed to create Snow UI switch");
             set_widget_id(&wrapper, switch_.id);
-            if let Some(child) = switch_.children.get(
-                switch_
-                    .active_index()
-                    .min(switch_.children.len().saturating_sub(1)),
-            ) {
-                wrapper
-                    .append_child(&render_object(document, child, button_index))
-                    .expect("failed to append Snow UI switch child");
-            }
+            region.branch(switch_, wrapper.clone(), |child, nested| {
+                Dom.replace(&wrapper, child, nested);
+            });
             wrapper
         }
         SnowElement::Girl(girl) => {

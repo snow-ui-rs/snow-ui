@@ -95,48 +95,7 @@ impl SnowComponentInstance {
 
 impl SnowComponent {
     pub fn into_object(self) -> Object {
-        match self {
-            SnowComponent::Text { text, .. } => {
-                let leaked: &'static str = Box::leak(text.into_boxed_str());
-                Object::from(Text {
-                    text: leaked,
-                    ..Text::default()
-                })
-            }
-            SnowComponent::Button { text, .. } => {
-                let leaked: &'static str = Box::leak(text.into_boxed_str());
-                Object::from(Button::new(leaked))
-            }
-            SnowComponent::Row { children } => Object::from(Row {
-                children: children
-                    .into_iter()
-                    .map(SnowComponent::into_object)
-                    .collect(),
-                ..Row::default()
-            }),
-            SnowComponent::Column { children } => Object::from(Row {
-                children: children
-                    .into_iter()
-                    .map(SnowComponent::into_object)
-                    .collect(),
-                ..Row::default()
-            }),
-            SnowComponent::Box {
-                width: _,
-                height: _,
-                children,
-            } => Object::from(Board {
-                id: crate::types::WidgetId::new(),
-                width: crate::types::Size::ViewportWidth,
-                height: crate::types::Size::ViewportHeight,
-                h_align: crate::types::HAlign::Center,
-                v_align: crate::types::VAlign::Middle,
-                children: children
-                    .into_iter()
-                    .map(SnowComponent::into_object)
-                    .collect(),
-            }),
-        }
+        self.into_node().into()
     }
 
     pub fn text(id: u64, text: impl Into<String>) -> Self {
@@ -234,16 +193,20 @@ impl Default for SnowNode {
 impl From<SnowNode> for Object {
     fn from(node: SnowNode) -> Self {
         match node {
-            SnowNode::Text { text, .. } => {
+            SnowNode::Text { text, id } => {
                 let leaked: &'static str = Box::leak(text.into_boxed_str());
                 Object::from(Text {
+                    id: crate::WidgetId::from_model(id),
                     text: leaked,
                     ..Text::default()
                 })
             }
-            SnowNode::Button { text, .. } => {
+            SnowNode::Button { text, id } => {
                 let leaked: &'static str = Box::leak(text.into_boxed_str());
-                Object::from(Button::new(leaked))
+                Object::from(Button {
+                    text: leaked,
+                    id: crate::WidgetId::from_model(id),
+                })
             }
             SnowNode::Row { children } => Object::from(Row {
                 children: children.into_iter().map(Object::from).collect(),
@@ -294,25 +257,31 @@ impl From<Object> for SnowNode {
             },
             Object::Element(crate::elements::Element::Text(text)) => SnowNode::Text {
                 text: text.visible_text(),
-                id: 0,
+                id: text.id.update_id(),
             },
             Object::Element(crate::elements::Element::Button(button)) => SnowNode::Button {
                 text: button.text.to_string(),
-                id: 0,
+                id: button.id.update_id(),
             },
             Object::Element(crate::elements::Element::Form(form)) => SnowNode::Column {
                 children: form.children.into_iter().map(SnowNode::from).collect(),
             },
-            Object::Element(crate::elements::Element::TextInput(_)) => SnowNode::Text {
+            Object::Element(crate::elements::Element::TextInput(input)) => SnowNode::Text {
                 text: String::new(),
-                id: 0,
+                id: input.id.update_id(),
             },
             Object::Element(crate::elements::Element::Switch(switch_)) => SnowNode::Column {
-                children: switch_.children.into_iter().map(SnowNode::from).collect(),
+                children: switch_
+                    .children
+                    .get(switch_.active_index())
+                    .cloned()
+                    .map(SnowNode::from)
+                    .into_iter()
+                    .collect(),
             },
-            Object::Element(crate::elements::Element::TextClock(_)) => SnowNode::Text {
-                text: String::new(),
-                id: 0,
+            Object::Element(crate::elements::Element::TextClock(clock)) => SnowNode::Text {
+                text: clock.visible_text(),
+                id: clock.id.update_id(),
             },
         }
     }
@@ -544,20 +513,20 @@ impl SnowWorld {
 
     pub fn button_ids(&self) -> Vec<u64> {
         let mut ids = Vec::new();
-        self.collect_button_ids(&self.root, &mut ids, 2);
+        Self::collect_button_ids(&self.root, &mut ids);
         ids
     }
 
-    fn collect_button_ids(&self, node: &SnowNode, ids: &mut Vec<u64>, next_id: u64) {
+    fn collect_button_ids(node: &SnowNode, ids: &mut Vec<u64>) {
         match node {
-            SnowNode::Button { .. } => {
-                ids.push(next_id);
+            SnowNode::Button { id, .. } => {
+                ids.push(*id);
             }
             SnowNode::Row { children }
             | SnowNode::Column { children }
             | SnowNode::Box { children, .. } => {
-                for (current, child) in (next_id..).zip(children) {
-                    self.collect_button_ids(child, ids, current);
+                for child in children {
+                    Self::collect_button_ids(child, ids);
                 }
             }
             SnowNode::Text { .. } => {}

@@ -36,3 +36,26 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Check Web examples
+        run: cargo check -p snow-ui-web-example --target wasm32-unknown-unknown
+
+      - name: Install matching browser test runner
+        run: |
+          version=$(cargo tree -p wasm-bindgen --target wasm32-unknown-unknown --depth 0 | awk '$1 == "wasm-bindgen" {print substr($2, 2)}')
+          cargo install wasm-bindgen-cli --version "=$version" --locked --bin wasm-bindgen-test-runner
+
+      - name: Test rendering in Firefox
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: |
+          export GECKODRIVER="$(command -v geckodriver)"
+          cargo test -p snow-ui --target wasm32-unknown-unknown --test rendering

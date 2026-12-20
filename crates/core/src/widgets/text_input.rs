@@ -51,7 +51,7 @@ impl TextInput {
             row = row.with_fixed(NewWidget::new(Label::new(self.label)));
         }
         let input_width = self.name.chars().count() as f64 * 12.0 + 24.0;
-        let input = MasonryTextInput::new("").with_placeholder(self.name);
+        let input = MasonryTextInput::new(&self.value.get()).with_placeholder(self.name);
         row = row.with_fixed(NewWidget::new(
             SizedBox::new(NewWidget::new(input)).width(Length::const_px(input_width)),
         ));

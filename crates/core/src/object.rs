@@ -54,14 +54,36 @@ pub enum Object {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) struct NativeTags {
-    pub text: Vec<WidgetTag<Label>>,
-    pub button: Vec<WidgetTag<Label>>,
-    pub click: Vec<(WidgetTag<MasonryButton>, WidgetId)>,
-    pub input: Vec<(WidgetTag<TextArea<true>>, crate::state::State<String>)>,
-    pub clock: Vec<WidgetTag<Label>>,
-    pub reset: Vec<WidgetTag<MasonryButton>>,
-    pub form: Vec<WidgetTag<Flex>>,
+#[derive(Default)]
+pub(crate) struct Native {
+    pub clicks: Vec<(WidgetTag<MasonryButton>, WidgetId)>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl crate::mount::Platform for Native {
+    type Slot = WidgetTag<Flex>;
+    type Label = WidgetTag<Label>;
+    type Input = WidgetTag<TextArea<true>>;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Native {
+    fn button(&mut self, button: &crate::Button) -> NewWidget<MasonryButton> {
+        let tag = WidgetTag::unique();
+        self.clicks.push((tag, button.id));
+        NewWidget::new(MasonryButton::with_text(button.text)).with_tag(tag)
+    }
+
+    pub fn branch(
+        child: Option<&Object>,
+        region: &mut crate::mount::Region<Self>,
+    ) -> NewWidget<Flex> {
+        let mut column = Flex::column();
+        if let Some(child) = child {
+            column = add_masonry_child(column, child, child.mount_native(region));
+        }
+        NewWidget::new(column)
+    }
 }
 
 impl std::fmt::Debug for Object {
@@ -475,228 +497,84 @@ impl Object {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn build_masonry_form_contents_with_native_tags(
+    pub(crate) fn mount_native(
         &self,
-        tags: &NativeTags,
-        next_text: &mut usize,
-        next_button: &mut usize,
-        next_click: &mut usize,
-        next_input: &mut usize,
-        next_clock: &mut usize,
-        next_reset: &mut usize,
-        next_form: &mut usize,
-    ) -> Option<NewWidget<Flex>> {
-        let Object::Element(Element::Form(form)) = self else {
-            return None;
-        };
-        let mut column = Flex::column();
-        for child in &form.children {
-            let widget = child.build_masonry_widget_with_native_tags(
-                tags,
-                next_text,
-                next_button,
-                next_click,
-                next_input,
-                next_clock,
-                next_reset,
-                next_form,
-            );
-            column = add_masonry_child(column, child, widget);
-        }
-        let mut buttons =
-            Flex::row().main_axis_alignment(masonry::properties::types::MainAxisAlignment::Center);
-        let submit_tag = tags.button[*next_button];
-        *next_button += 1;
-        let (click_tag, _) = tags.click[*next_click];
-        *next_click += 1;
-        buttons = buttons.with_fixed(
-            NewWidget::new(MasonryButton::new(
-                NewWidget::new(Label::new(form.submit_button.text)).with_tag(submit_tag),
-            ))
-            .with_tag(click_tag),
-        );
-        let reset_tag = tags.reset[*next_reset];
-        *next_reset += 1;
-        buttons = buttons.with_fixed(
-            NewWidget::new(MasonryButton::new(NewWidget::new(Label::new(
-                form.reset_button.text,
-            ))))
-            .with_tag(reset_tag),
-        );
-        let buttons = NewWidget::new(buttons).with_props(Dimensions::width(Dim::Stretch));
-        Some(
-            NewWidget::new(column.with_fixed(buttons))
-                .with_props(Dimensions::width(Dim::MaxContent)),
-        )
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn build_masonry_widget_with_native_tags(
-        &self,
-        tags: &NativeTags,
-        next_text: &mut usize,
-        next_button: &mut usize,
-        next_click: &mut usize,
-        next_input: &mut usize,
-        next_clock: &mut usize,
-        next_reset: &mut usize,
-        next_form: &mut usize,
+        region: &mut crate::mount::Region<Native>,
     ) -> NewWidget<Flex> {
+        use crate::mount::Binding;
         let mut column = Flex::column();
-        match self {
-            Object::Element(Element::Board(board)) => {
+        let Object::Element(element) = self;
+        match element {
+            Element::Board(board) => {
                 for child in &board.children {
-                    let widget = child.build_masonry_widget_with_native_tags(
-                        tags,
-                        next_text,
-                        next_button,
-                        next_click,
-                        next_input,
-                        next_clock,
-                        next_reset,
-                        next_form,
-                    );
-                    column = add_masonry_child(column, child, widget);
+                    column = add_masonry_child(column, child, child.mount_native(region));
                 }
             }
-            Object::Element(Element::Card(card)) => {
+            Element::Card(card) => {
                 for child in &card.children {
-                    let widget = child.build_masonry_widget_with_native_tags(
-                        tags,
-                        next_text,
-                        next_button,
-                        next_click,
-                        next_input,
-                        next_clock,
-                        next_reset,
-                        next_form,
-                    );
-                    column = add_masonry_child(column, child, widget);
+                    column = add_masonry_child(column, child, child.mount_native(region));
                 }
                 return NewWidget::new(column).with_props(Dimensions::width(Dim::MaxContent));
             }
-            Object::Element(Element::Row(row)) => {
+            Element::Row(row) => {
                 let mut horizontal = Flex::row();
                 for child in &row.children {
-                    horizontal =
-                        horizontal.with_fixed(child.build_masonry_widget_with_native_tags(
-                            tags,
-                            next_text,
-                            next_button,
-                            next_click,
-                            next_input,
-                            next_clock,
-                            next_reset,
-                            next_form,
-                        ));
+                    horizontal = horizontal.with_fixed(child.mount_native(region));
                 }
                 return NewWidget::new(horizontal).with_props(Dimensions::width(Dim::MaxContent));
             }
-            Object::Element(Element::Form(form)) => {
+            Element::Form(form) => {
                 for child in &form.children {
-                    let widget = child.build_masonry_widget_with_native_tags(
-                        tags,
-                        next_text,
-                        next_button,
-                        next_click,
-                        next_input,
-                        next_clock,
-                        next_reset,
-                        next_form,
-                    );
-                    column = add_masonry_child(column, child, widget);
+                    column = add_masonry_child(column, child, child.mount_native(region));
                 }
-                let mut buttons = Flex::row()
-                    .main_axis_alignment(masonry::properties::types::MainAxisAlignment::Center);
-                let submit_tag = tags.button[*next_button];
-                *next_button += 1;
-                let (click_tag, _) = tags.click[*next_click];
-                *next_click += 1;
-                buttons = buttons.with_fixed(
-                    NewWidget::new(MasonryButton::new(
-                        NewWidget::new(Label::new(form.submit_button.text)).with_tag(submit_tag),
-                    ))
-                    .with_tag(click_tag),
-                );
-                let reset_tag = tags.reset[*next_reset];
-                *next_reset += 1;
-                buttons = buttons.with_fixed(
-                    NewWidget::new(MasonryButton::new(NewWidget::new(Label::new(
-                        form.reset_button.text,
-                    ))))
-                    .with_tag(reset_tag),
-                );
-                let form_tag = tags.form[*next_form];
-                *next_form += 1;
+                let buttons = Flex::row()
+                    .main_axis_alignment(masonry::properties::types::MainAxisAlignment::Center)
+                    .with_fixed(region.platform.button(&form.submit_button))
+                    .with_fixed(region.platform.button(&form.reset_button));
                 column = column.with_fixed(
                     NewWidget::new(buttons).with_props(Dimensions::width(Dim::Stretch)),
                 );
-                return NewWidget::new(column)
-                    .with_props(Dimensions::width(Dim::MaxContent))
-                    .with_tag(form_tag);
+                return NewWidget::new(column).with_props(Dimensions::width(Dim::MaxContent));
             }
-            Object::Element(Element::Switch(switch_)) => {
-                if let Some(child) = switch_.children.get(
-                    switch_
-                        .active_index()
-                        .min(switch_.children.len().saturating_sub(1)),
-                ) {
-                    let widget = child.build_masonry_widget_with_native_tags(
-                        tags,
-                        next_text,
-                        next_button,
-                        next_click,
-                        next_input,
-                        next_clock,
-                        next_reset,
-                        next_form,
-                    );
-                    column = add_masonry_child(column, child, widget);
+            Element::Switch(switch) => {
+                let slot = WidgetTag::unique();
+                let contents = region.branch(switch, slot, Native::branch);
+                return NewWidget::new(column.with_fixed(contents)).with_tag(slot);
+            }
+            Element::Text(text) => {
+                let value = text.visible_text();
+                let mut label = NewWidget::new(Label::new(value.as_str()));
+                if text.state.is_some() {
+                    let tag = WidgetTag::unique();
+                    region.labels.push(Binding::new(tag, text.clone(), value));
+                    label = label.with_tag(tag);
                 }
+                column = column.with_fixed(label);
             }
-            Object::Element(Element::Text(text)) => {
-                let tag = tags.text[*next_text];
-                *next_text += 1;
-                column = column.with_fixed(
-                    NewWidget::new(Label::new(text.visible_text().as_str())).with_tag(tag),
-                );
+            Element::Button(button) => column = column.with_fixed(region.platform.button(button)),
+            Element::TextClock(clock) => {
+                let tag = WidgetTag::unique();
+                let value = clock.visible_text();
+                column =
+                    column.with_fixed(NewWidget::new(Label::new(value.as_str())).with_tag(tag));
+                region.clocks.push(Binding::new(tag, clock.clone(), value));
             }
-            Object::Element(Element::Button(button)) => {
-                let tag = tags.button[*next_button];
-                *next_button += 1;
-                let (click_tag, _) = tags.click[*next_click];
-                *next_click += 1;
-                let label = NewWidget::new(Label::new(button.text)).with_tag(tag);
-                column = column
-                    .with_fixed(NewWidget::new(MasonryButton::new(label)).with_tag(click_tag));
-            }
-            Object::Element(Element::TextClock(clock)) => {
-                let tag = tags.clock[*next_clock];
-                *next_clock += 1;
-                column = column.with_fixed(
-                    NewWidget::new(Label::new(clock.visible_text().as_str())).with_tag(tag),
-                );
-            }
-            Object::Element(Element::Girl(_)) => return self.into_masonry_widget(),
-            Object::Element(Element::TextInput(input)) => {
+            Element::Girl(_) => return self.into_masonry_widget(),
+            Element::TextInput(input) => {
                 let mut row = Flex::row();
                 if !input.label.is_empty() {
-                    let tag = tags.text[*next_text];
-                    *next_text += 1;
-                    row = row.with_fixed(NewWidget::new(Label::new(input.label)).with_tag(tag));
+                    row = row.with_fixed(NewWidget::new(Label::new(input.label)));
                 }
-                let input_tag = tags.input[*next_input].0;
-                *next_input += 1;
-                let current_value = input.value.get();
-                let placeholder = input.name;
-                let area =
-                    NewWidget::new(TextArea::new_editable(&current_value)).with_tag(input_tag);
-                let masonry_input =
-                    MasonryTextInput::from_text_area(area).with_placeholder(placeholder);
-                let input_width = placeholder.chars().count() as f64 * 12.0 + 24.0;
+                let tag = WidgetTag::unique();
+                let value = input.value.get();
+                let area = NewWidget::new(TextArea::new_editable(&value)).with_tag(tag);
+                region
+                    .inputs
+                    .push(Binding::new(tag, input.value.clone(), value));
+                let field = MasonryTextInput::from_text_area(area).with_placeholder(input.name);
+                let width = input.name.chars().count() as f64 * 12.0 + 24.0;
                 row = row.with_fixed(NewWidget::new(
-                    SizedBox::new(NewWidget::new(masonry_input))
-                        .width(Length::const_px(input_width)),
+                    SizedBox::new(NewWidget::new(field)).width(Length::const_px(width)),
                 ));
                 column = column.with_fixed(NewWidget::new(row));
             }
@@ -876,85 +754,59 @@ impl Object {
     }
 
     pub fn update_text_recursive(&mut self, text: impl Into<String>) {
-        let next = text.into();
-        match self {
-            Object::Element(Element::Board(board)) => {
-                for child in &mut board.children {
-                    child.update_text_recursive(next.clone());
-                }
-            }
-            Object::Element(Element::Card(card)) => {
-                for child in &mut card.children {
-                    child.update_text_recursive(next.clone());
-                }
-            }
-            Object::Element(Element::Row(row)) => {
-                for child in &mut row.children {
-                    child.update_text_recursive(next.clone());
-                }
-            }
-            Object::Element(Element::Text(node)) => node.set_text(next.clone()),
-            Object::Element(Element::Button(_)) => {}
-            Object::Element(Element::Form(form)) => {
-                for child in &mut form.children {
-                    child.update_text_recursive(next.clone());
-                }
-            }
-            Object::Element(Element::TextInput(_)) => {}
-            Object::Element(Element::Switch(switch_)) => {
-                for child in &mut switch_.children {
-                    child.update_text_recursive(next.clone());
-                }
-            }
-            Object::Element(Element::TextClock(_)) => {}
-            Object::Element(Element::Girl(_)) => {}
-        }
+        self.apply_update(&crate::SnowUpdate::SetText {
+            id: 0,
+            text: text.into(),
+        });
     }
 
     pub fn update_button_text_recursive(&mut self, text: impl Into<String>) {
-        let next = text.into();
-        match self {
-            Object::Element(Element::Board(board)) => {
-                for child in &mut board.children {
-                    child.update_button_text_recursive(next.clone());
-                }
-            }
-            Object::Element(Element::Card(card)) => {
-                for child in &mut card.children {
-                    child.update_button_text_recursive(next.clone());
-                }
-            }
-            Object::Element(Element::Row(row)) => {
-                for child in &mut row.children {
-                    child.update_button_text_recursive(next.clone());
-                }
-            }
-            Object::Element(Element::Button(node)) => node.set_text(next.clone()),
-            Object::Element(Element::Form(form)) => {
-                form.submit_button.set_text(next.clone());
-                form.reset_button.set_text(next.clone());
-                for child in &mut form.children {
-                    child.update_button_text_recursive(next.clone());
-                }
-            }
-            Object::Element(Element::Switch(switch_)) => {
-                for child in &mut switch_.children {
-                    child.update_button_text_recursive(next.clone());
-                }
-            }
-            Object::Element(Element::Text(_) | Element::TextInput(_) | Element::TextClock(_)) => {}
-            Object::Element(Element::Girl(_)) => {}
-        }
+        self.apply_update(&crate::SnowUpdate::SetButtonText {
+            id: 0,
+            text: text.into(),
+        });
     }
 
-    pub fn apply_update(&mut self, update: &crate::backend::SnowUpdate) {
-        match update {
-            crate::backend::SnowUpdate::SetText { text, .. } => {
-                self.update_text_recursive(text.clone())
+    /// Nonzero IDs address individual controls, including inactive branches.
+    /// Zero retains the original recursive update behavior.
+    pub fn apply_update(&mut self, update: &crate::SnowUpdate) {
+        use crate::SnowUpdate::{SetButtonText, SetText};
+        let Object::Element(element) = self;
+        let children = match element {
+            Element::Board(board) => &mut board.children,
+            Element::Card(card) => &mut card.children,
+            Element::Row(row) => &mut row.children,
+            Element::Switch(switch) => &mut switch.children,
+            Element::Form(form) => {
+                if let SetButtonText { id, text } = update {
+                    for button in [&mut form.submit_button, &mut form.reset_button] {
+                        if *id == button.id.update_id() {
+                            button.set_text(text);
+                        }
+                    }
+                }
+                &mut form.children
             }
-            crate::backend::SnowUpdate::SetButtonText { text, .. } => {
-                self.update_button_text_recursive(text.clone())
+            Element::Text(label) => {
+                if let SetText { id, text } = update
+                    && (*id == 0 || *id == label.id.update_id())
+                {
+                    label.set_text(text);
+                }
+                return;
             }
+            Element::Button(button) => {
+                if let SetButtonText { id, text } = update
+                    && (*id == 0 || *id == button.id.update_id())
+                {
+                    button.set_text(text);
+                }
+                return;
+            }
+            _ => return,
+        };
+        for child in children {
+            child.apply_update(update);
         }
     }
 
@@ -974,41 +826,33 @@ pub struct World {
 }
 
 impl Object {
-    fn collect_button_ids(&self, next_id: &mut u64, ids: &mut Vec<u64>) {
-        match self {
-            Object::Element(Element::Board(board)) => {
-                for child in &board.children {
-                    child.collect_button_ids(next_id, ids);
-                }
-            }
-            Object::Element(Element::Card(card)) => {
-                for child in &card.children {
-                    child.collect_button_ids(next_id, ids);
-                }
-            }
-            Object::Element(Element::Row(row)) => {
-                for child in &row.children {
-                    child.collect_button_ids(next_id, ids);
-                }
-            }
-            Object::Element(Element::Button(_)) => {
-                ids.push(*next_id);
-                *next_id += 1;
-            }
-            Object::Element(Element::Form(form)) => {
+    fn collect_button_ids(&self, ids: &mut Vec<u64>) {
+        let Object::Element(element) = self;
+        let children = match element {
+            Element::Button(button) => return ids.push(button.id.update_id()),
+            Element::Board(board) => &board.children,
+            Element::Card(card) => &card.children,
+            Element::Row(row) => &row.children,
+            Element::Form(form) => {
                 for child in &form.children {
-                    child.collect_button_ids(next_id, ids);
+                    child.collect_button_ids(ids);
                 }
+                ids.extend([
+                    form.submit_button.id.update_id(),
+                    form.reset_button.id.update_id(),
+                ]);
+                return;
             }
-            Object::Element(Element::Switch(switch_)) => {
-                for child in &switch_.children {
-                    child.collect_button_ids(next_id, ids);
+            Element::Switch(switch) => {
+                if let Some(child) = switch.children.get(switch.active_index()) {
+                    child.collect_button_ids(ids);
                 }
+                return;
             }
-            Object::Element(Element::Text(_))
-            | Object::Element(Element::TextClock(_))
-            | Object::Element(Element::TextInput(_))
-            | Object::Element(Element::Girl(_)) => {}
+            _ => return,
+        };
+        for child in children {
+            child.collect_button_ids(ids);
         }
     }
 
@@ -1081,8 +925,7 @@ impl World {
 
     pub fn button_ids(&self) -> Vec<u64> {
         let mut ids = Vec::new();
-        let mut next_id = 2u64;
-        self.root.collect_button_ids(&mut next_id, &mut ids);
+        self.root.collect_button_ids(&mut ids);
         ids
     }
 
@@ -1164,5 +1007,34 @@ impl From<u128> for Object {
 impl<T: IntoObject> From<T> for Object {
     fn from(t: T) -> Self {
         t.into_object()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl crate::mount::Render<Native> for masonry::app::RenderRoot {
+    fn replace(
+        &mut self,
+        slot: &WidgetTag<Flex>,
+        child: Option<&Object>,
+        region: &mut crate::mount::Region<Native>,
+    ) {
+        use masonry::core::CollectionWidget;
+        let contents = Native::branch(child, region);
+        self.edit_widget_with_tag(*slot, |mut container| {
+            Flex::remove(&mut container, 0);
+            Flex::add_fixed(&mut container, contents);
+        });
+    }
+
+    fn label(&mut self, tag: &WidgetTag<Label>, value: &str) {
+        self.edit_widget_with_tag(*tag, |mut label| {
+            Label::set_text(&mut label, value.to_owned());
+        });
+    }
+
+    fn input(&mut self, tag: &WidgetTag<TextArea<true>>, value: &str) {
+        self.edit_widget_with_tag(*tag, |mut area| {
+            TextArea::reset_text(&mut area, value);
+        });
     }
 }
