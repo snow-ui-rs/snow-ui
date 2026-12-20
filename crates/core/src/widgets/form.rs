@@ -233,18 +233,26 @@ impl IntoObject for Form {
         crate::register_click_handler(submit_id, move || {
             let submit_handler = submit_handler.clone();
             let submit_form = submit_form.clone();
+            let submit = async move {
+                // Handler errors can contain submitted credentials or server responses.
+                if submit_handler.call_box(&submit_form).await.is_err() {
+                    tracing::warn!(form_id = submit_form.id.get(), "form submission failed");
+                } else {
+                    tracing::debug!(form_id = submit_form.id.get(), "form submission completed");
+                }
+            };
             #[cfg(not(target_arch = "wasm32"))]
-            let join_handle = std::thread::spawn(move || {
-                crate::run_async(async move {
-                    let _ = submit_handler.call_box(&submit_form).await;
-                });
-            });
-            #[cfg(not(target_arch = "wasm32"))]
-            let _ = join_handle.join();
+            if std::thread::spawn(move || crate::run_async(submit))
+                .join()
+                .is_err()
+            {
+                tracing::error!(
+                    button_id = submit_id.get(),
+                    "form submission thread panicked"
+                );
+            }
             #[cfg(target_arch = "wasm32")]
-            crate::run_async(async move {
-                let _ = submit_handler.call_box(&submit_form).await;
-            });
+            crate::run_async(submit);
         });
         let reset_id = self.reset_button.id;
         let reset_form = self.clone();

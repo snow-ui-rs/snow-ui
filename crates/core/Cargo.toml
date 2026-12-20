@@ -16,6 +16,7 @@ categories = { workspace = true }
 all-features = true
 
 [dependencies]
+tracing = { workspace = true }
 anyhow = { workspace = true }
 serde_json = { workspace = true }
 snow-ui-macros = { workspace = true }
@@ -68,3 +69,10 @@ path = "../../examples/login.rs"
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "updates"
+harness = false

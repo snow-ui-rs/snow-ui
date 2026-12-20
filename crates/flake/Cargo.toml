@@ -13,6 +13,7 @@ license = { workspace = true }
 categories = { workspace = true }
 
 [dependencies]
+tracing = { workspace = true }
 bytemuck = { workspace = true }
 glyphon = "0.10"
 taffy = { workspace = true }
@@ -21,3 +22,9 @@ winit = { workspace = true }
 
 [dev-dependencies]
 pollster = "0.4"
+criterion = { workspace = true }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+
+[[bench]]
+name = "painting"
+harness = false

@@ -45,6 +45,7 @@ impl LaunchScope {
 
 impl Drop for LaunchScope {
     fn drop(&mut self) {
+        tracing::debug!(resources = self.0.len(), "releasing launch resources");
         for cleanup in self.0.drain(..).rev() {
             cleanup();
         }

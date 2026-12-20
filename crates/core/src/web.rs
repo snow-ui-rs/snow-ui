@@ -100,10 +100,13 @@ struct Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        let _ = self.target.remove_event_listener_with_callback(
-            self.event,
-            self.callback.as_ref().unchecked_ref(),
-        );
+        if self
+            .target
+            .remove_event_listener_with_callback(self.event, self.callback.as_ref().unchecked_ref())
+            .is_err()
+        {
+            tracing::warn!(event = self.event, "failed to detach DOM listener");
+        }
     }
 }
 

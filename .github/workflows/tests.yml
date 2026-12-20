@@ -5,12 +5,14 @@ on:
     branches: [main]
     paths:
       - '**/*.rs'
+      - '**/*.wgsl'
       - '**/Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/tests.yml'
   pull_request:
     paths:
       - '**/*.rs'
+      - '**/*.wgsl'
       - '**/Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/tests.yml'
@@ -36,6 +38,9 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace
+
+      - name: Check benchmark fixtures
+        run: cargo test -p snow-ui -p snow-ui-flake --bench updates --bench painting
 
   browser:
     runs-on: ubuntu-latest

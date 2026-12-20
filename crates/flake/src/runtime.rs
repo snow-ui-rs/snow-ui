@@ -267,6 +267,7 @@ impl NativeSurface {
         let surface_texture = match self.surface.get_current_texture() {
             Ok(texture) => texture,
             Err(error @ (wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated)) => {
+                tracing::debug!(?error, "reconfiguring surface");
                 self.surface.configure(&self.device, config);
                 self.window.request_redraw();
                 return Err(NativeSurfaceError::Surface(error));

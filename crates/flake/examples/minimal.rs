@@ -115,7 +115,7 @@ impl MinimalApp {
             &batch,
         );
         if let Err(error) = surface.render_frame(&frame, BACKGROUND) {
-            eprintln!("native frame failed: {error:?}");
+            tracing::error!(?error, "native frame failed");
         }
     }
 }
@@ -207,7 +207,7 @@ impl ApplicationHandler<NativeUserEvent> for MinimalApp {
         if let Some(adapter) = &mut self.event_adapter
             && let Err(error) = adapter.dispatch(&event, &self.event_sender)
         {
-            eprintln!("native event dispatch failed: {error}");
+            tracing::error!(%error, "native event dispatch failed");
         }
         self.drain_native_events();
     }
@@ -222,6 +222,9 @@ impl ApplicationHandler<NativeUserEvent> for MinimalApp {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .init();
     let event_loop = EventLoop::<NativeUserEvent>::with_user_event().build()?;
     let mut app = MinimalApp::new(&event_loop);
     event_loop.run_app(&mut app)?;

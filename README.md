@@ -405,6 +405,44 @@ fn main() {
 }
 ```
 
+## Diagnostics
+
+Snow UI emits structured `tracing` events. Applications own the subscriber
+and filtering policy. The libraries never install a global subscriber.
+Filter on `snow_ui` and `snow_ui_flake`. Debug events cover launches,
+cleanup and surface recovery. Trace events include message types, switch
+IDs and frame counts. Form diagnostics omit field values, error payloads
+and server responses.
+
+For example, an application using `tracing-subscriber` with its
+`env-filter` feature can initialize logging once before launch.
+
+```rust
+tracing_subscriber::fmt()
+    .with_env_filter("warn,snow_ui=debug,snow_ui_flake=debug")
+    .init();
+```
+
+## CPU benchmarks
+
+Run the Criterion suites on a native host with the usual build dependencies.
+These benchmarks do not need a display or GPU.
+
+```sh
+cargo bench -p snow-ui --bench updates
+cargo bench -p snow-ui-flake --bench painting
+```
+
+At 64 and 1,024 nodes, `updates` measures a last-button lookup and write,
+runtime message dispatch, and selection shared between switch clones.
+`painting` measures CPU frame preparation for a full repaint, one isolated
+damaged node, and an idle frame. It excludes GPU submission and presentation.
+Fixture setup and initial damage draining happen outside the timed loops.
+
+For a local comparison, append `-- --save-baseline before` to each command
+before a change, then run it with `-- --baseline before` on the same machine.
+CI runs each fixture once for correctness without enforcing timing thresholds.
+
 ## Products using Snow UI
 
 <div align="center">

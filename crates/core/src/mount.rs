@@ -102,6 +102,12 @@ impl<P: Platform> Region<P> {
             if index == branch.index {
                 branch.child.refresh(renderer);
             } else {
+                tracing::trace!(
+                    widget_id = branch.switch.id.get(),
+                    previous = branch.index,
+                    current = index,
+                    "replacing switch branch"
+                );
                 branch.child = Self::default();
                 renderer.replace(
                     &branch.slot,

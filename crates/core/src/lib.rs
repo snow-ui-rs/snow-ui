@@ -91,6 +91,7 @@ pub(crate) fn request_render_refresh_for_active_window() {
             .is_err()
         {
             REFRESH_PENDING.store(false, Ordering::Release);
+            tracing::debug!("render refresh skipped after event loop closed");
         }
     }
 }
@@ -100,10 +101,15 @@ pub(crate) fn request_clock_refresh_for_active_window() {
     let (Some(proxy), Some(window_id)) = (EVENT_LOOP_PROXY.get(), ACTIVE_WINDOW_ID.get()) else {
         return;
     };
-    let _ = proxy.send_event(masonry_winit::app::MasonryUserEvent::AsyncAction(
-        *window_id,
-        Box::new(ClockRefresh),
-    ));
+    if proxy
+        .send_event(masonry_winit::app::MasonryUserEvent::AsyncAction(
+            *window_id,
+            Box::new(ClockRefresh),
+        ))
+        .is_err()
+    {
+        tracing::debug!("clock refresh skipped after event loop closed");
+    }
 }
 
 /// Run an async operation through Snow UI's runtime abstraction.
@@ -379,6 +385,7 @@ fn run_masonry_window(world: World) {
 ///
 /// Example: `snow_ui::launch(world);` where `fn world() -> World { ... }`.
 pub fn launch<F: FnOnce() -> World>(builder: F) {
+    tracing::debug!(platform = std::env::consts::ARCH, "launching world");
     #[cfg(not(target_arch = "wasm32"))]
     {
         let (world, _scope) = launch_scope::LaunchScope::build(builder);

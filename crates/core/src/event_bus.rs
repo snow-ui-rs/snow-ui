@@ -83,11 +83,21 @@ impl EventBus {
             .get(&std::any::TypeId::of::<T>())
             .cloned()
             .unwrap_or_default();
+        tracing::trace!(
+            message_type = std::any::type_name::<T>(),
+            subscribers = subscribers.len(),
+            "dispatching message"
+        );
         for tx in subscribers {
             let _ = tx.unbounded_send(());
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let _ = self.queue.send(arc);
+        if self.queue.send(arc).is_err() {
+            tracing::error!(
+                message_type = std::any::type_name::<T>(),
+                "event worker disconnected"
+            );
+        }
         #[cfg(target_arch = "wasm32")]
         {
             let futures = snapshot(&self.handlers, arc);

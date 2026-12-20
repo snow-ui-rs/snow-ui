@@ -36,3 +36,5 @@ taffy = "0.10.1"
 wgpu = "28.0.0"
 winit = "0.30.13"
 snow-ui-macros = { path = "crates/macros", version = "0.0.1" }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
