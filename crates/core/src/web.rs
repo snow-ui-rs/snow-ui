@@ -9,8 +9,8 @@ use crate::object::{Object, World};
 
 thread_local! {
     static RENDER_REFRESH: RefCell<Option<Box<dyn Fn()>>> = RefCell::new(None);
-    static CLOCK_REFRESH: RefCell<Option<Box<dyn Fn()>>> = RefCell::new(None);
-    static CLOCK_REFRESH_STARTED: RefCell<bool> = const { RefCell::new(false) };
+    static CLOCK: RefCell<Option<crate::runtime::Interval>> = const { RefCell::new(None) };
+    static LISTENERS: RefCell<Vec<Listener>> = const { RefCell::new(Vec::new()) };
     static RENDERED_SWITCH_INDICES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -29,36 +29,20 @@ pub fn launch_world(world: World) {
 fn configure_clock_refresh(world: &World) {
     let mut clocks = Vec::new();
     collect_web_clock_values(&world.root, &mut clocks);
-    if !clocks.is_empty() {
-        let world_for_clock = world.clone();
-        CLOCK_REFRESH.with(|refresh| {
-            *refresh.borrow_mut() = Some(Box::new(move || refresh_clocks(&world_for_clock)));
+    CLOCK.with(|clock| {
+        *clock.borrow_mut() = (!clocks.is_empty()).then(|| {
+            let world = world.clone();
+            crate::runtime::interval(std::time::Duration::from_secs(1), move || {
+                refresh_clocks(&world)
+            })
         });
-        CLOCK_REFRESH_STARTED.with(|started| {
-            if !*started.borrow() {
-                *started.borrow_mut() = true;
-                crate::runtime::interval(std::time::Duration::from_secs(1), || {
-                    request_clock_refresh();
-                });
-            }
-        });
-    } else {
-        CLOCK_REFRESH.with(|refresh| *refresh.borrow_mut() = None);
-    }
+    });
 }
 
 pub(crate) fn request_render_refresh() {
     RENDER_REFRESH.with(|refresh| {
         if let Some(render) = refresh.borrow().as_ref() {
             render();
-        }
-    });
-}
-
-fn request_clock_refresh() {
-    CLOCK_REFRESH.with(|refresh| {
-        if let Some(update) = refresh.borrow().as_ref() {
-            update();
         }
     });
 }
@@ -209,6 +193,34 @@ fn collect_web_clock_values(object: &Object, values: &mut Vec<String>) {
     }
 }
 
+struct Listener {
+    target: Element,
+    event: &'static str,
+    callback: Closure<dyn FnMut(Event)>,
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let _ = self.target.remove_event_listener_with_callback(
+            self.event,
+            self.callback.as_ref().unchecked_ref(),
+        );
+    }
+}
+
+fn listen(target: &Element, event: &'static str, callback: Closure<dyn FnMut(Event)>) {
+    target
+        .add_event_listener_with_callback(event, callback.as_ref().unchecked_ref())
+        .expect("failed to register Snow UI event handler");
+    LISTENERS.with(|listeners| {
+        listeners.borrow_mut().push(Listener {
+            target: target.clone(),
+            event,
+            callback,
+        })
+    });
+}
+
 fn render_world(world: &World) {
     let window = web_sys::window().expect("Snow UI requires a browser window");
     let document = window
@@ -217,6 +229,7 @@ fn render_world(world: &World) {
     let root = document
         .get_element_by_id("snow-root")
         .expect("Snow UI requires an element with id=\"snow-root\"");
+    LISTENERS.with(|listeners| listeners.borrow_mut().clear());
     while let Some(child) = root.first_child() {
         root.remove_child(&child)
             .expect("failed to clear snow-root");
@@ -317,10 +330,7 @@ fn render_element(document: &Document, element: &SnowElement, button_index: &mut
             *button_index += 1;
             let callback =
                 Closure::<dyn FnMut(Event)>::new(move |_| crate::trigger_click_handler(widget_id));
-            button_element
-                .add_event_listener_with_callback("click", callback.as_ref().unchecked_ref())
-                .expect("failed to register Snow UI button handler");
-            callback.forget();
+            listen(&button_element, "click", callback);
             button_element
         }
         SnowElement::Form(form) => {
@@ -345,10 +355,7 @@ fn render_element(document: &Document, element: &SnowElement, button_index: &mut
             let submit_callback = Closure::<dyn FnMut(Event)>::new(move |_| {
                 crate::trigger_click_handler(submit_id);
             });
-            submit
-                .add_event_listener_with_callback("click", submit_callback.as_ref().unchecked_ref())
-                .expect("failed to register Snow UI submit handler");
-            submit_callback.forget();
+            listen(&submit, "click", submit_callback);
             buttons
                 .append_child(&submit)
                 .expect("failed to append Snow UI submit button");
@@ -365,10 +372,7 @@ fn render_element(document: &Document, element: &SnowElement, button_index: &mut
             let reset_callback = Closure::<dyn FnMut(Event)>::new(move |_| {
                 crate::trigger_click_handler(reset_id);
             });
-            reset
-                .add_event_listener_with_callback("click", reset_callback.as_ref().unchecked_ref())
-                .expect("failed to register Snow UI reset handler");
-            reset_callback.forget();
+            listen(&reset, "click", reset_callback);
             buttons
                 .append_child(&reset)
                 .expect("failed to append Snow UI reset button");
@@ -415,10 +419,7 @@ fn render_element(document: &Document, element: &SnowElement, button_index: &mut
             let input_callback = Closure::<dyn FnMut(Event)>::new(move |_| {
                 value_state.set(html_input.value());
             });
-            input_element
-                .add_event_listener_with_callback("input", input_callback.as_ref().unchecked_ref())
-                .expect("failed to register Snow UI input handler");
-            input_callback.forget();
+            listen(&input_element, "input", input_callback);
             wrapper
                 .append_child(&input_element)
                 .expect("failed to append Snow UI input");

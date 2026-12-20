@@ -7,6 +7,7 @@ pub mod data;
 pub mod elements;
 pub mod event_bus;
 pub mod handler;
+mod launch_scope;
 pub mod layout;
 pub mod object;
 pub mod runtime;
@@ -121,10 +122,26 @@ pub fn register_click_handler<F>(id: WidgetId, handler: F)
 where
     F: Fn() + Send + Sync + 'static,
 {
-    get_click_handlers()
+    let callback: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(handler);
+    let weak = std::sync::Arc::downgrade(&callback);
+    let previous = get_click_handlers()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(id, std::sync::Arc::new(handler));
+        .insert(id, callback);
+    drop(previous);
+    launch_scope::on_exit(move || {
+        if let Some(callback) = weak.upgrade() {
+            let mut handlers = get_click_handlers()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if handlers
+                .get(&id)
+                .is_some_and(|current| std::sync::Arc::ptr_eq(current, &callback))
+            {
+                handlers.remove(&id);
+            }
+        }
+    });
 }
 
 /// Dispatch the click callback associated with exactly one control identity.
@@ -142,11 +159,6 @@ pub fn trigger_click_handler(id: WidgetId) {
 #[deprecated(note = "use trigger_click_handler with the clicked control's WidgetId")]
 pub fn trigger_clicks() {
     // Deliberately no-op: there is no safe target to dispatch without an ID.
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn reset_click_handlers() {
-    get_click_handlers().lock().unwrap().clear();
 }
 
 /// Macro to register a `MessageHandler` implementation and automatically submit it to inventory.
@@ -602,11 +614,12 @@ fn run_masonry_window(world: World) {
     let event_loop = EventLoop::with_user_event().build().unwrap();
     let _ = EVENT_LOOP_PROXY.set(event_loop.create_proxy());
     let _ = ACTIVE_WINDOW_ID.set(WindowId::next());
-    if world.root.has_text_clock() {
-        crate::runtime::interval(std::time::Duration::from_secs(1), || {
-            request_clock_refresh_for_active_window();
-        });
-    }
+    let _clock = world.root.has_text_clock().then(|| {
+        crate::runtime::interval(
+            std::time::Duration::from_secs(1),
+            request_clock_refresh_for_active_window,
+        )
+    });
 
     let window_size = LogicalSize::new(500.0, 300.0);
     let window_attributes = Window::default_attributes()
@@ -636,23 +649,28 @@ fn run_masonry_window(world: World) {
 
 /// Launch the UI using a builder function that returns a `World`.
 ///
+/// Registrations and timers created synchronously in the builder are released
+/// on window exit or when the next Web launch replaces this one. Registrations
+/// made outside the builder remain independent of the launch.
+///
 /// Example: `snow_ui::launch(world);` where `fn world() -> World { ... }`.
 pub fn launch<F: FnOnce() -> World>(builder: F) {
     #[cfg(not(target_arch = "wasm32"))]
-    run_masonry_window(builder());
+    {
+        let (world, _scope) = launch_scope::LaunchScope::build(builder);
+        run_masonry_window(world);
+    }
     #[cfg(target_arch = "wasm32")]
     {
-        crate::reset_click_handlers();
-        crate::web::launch_world(builder());
+        let (world, scope) = launch_scope::LaunchScope::build(builder);
+        scope.activate();
+        crate::web::launch_world(world);
     }
 }
 
 /// Launch a concrete library `World` immediately.
 pub fn launch_world(world: World) {
-    #[cfg(not(target_arch = "wasm32"))]
-    run_masonry_window(world);
-    #[cfg(target_arch = "wasm32")]
-    crate::web::launch_world(world);
+    launch(|| world);
 }
 
 /// Launch a concrete `Object` as the app root.
