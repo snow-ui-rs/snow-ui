@@ -10,7 +10,7 @@ use crate::types::WidgetId;
 #[derive(Clone)]
 pub struct Text {
     pub id: WidgetId,
-    pub text: &'static str,
+    pub text: std::sync::Arc<str>,
     pub state: Option<std::sync::Arc<dyn Fn() -> String + Send + Sync + 'static>>,
 }
 
@@ -18,7 +18,7 @@ impl Default for Text {
     fn default() -> Self {
         Self {
             id: WidgetId::new(),
-            text: "",
+            text: Default::default(),
             state: None,
         }
     }
@@ -42,7 +42,7 @@ impl Text {
         let live_state = state.clone();
         Self {
             id: WidgetId::new(),
-            text: "",
+            text: Default::default(),
             state: Some(std::sync::Arc::new(move || live_state.get().to_string())),
         }
     }
@@ -55,8 +55,7 @@ impl Text {
     }
 
     pub fn set_text(&mut self, text: impl Into<String>) {
-        let leaked: &'static str = Box::leak(text.into().into_boxed_str());
-        self.text = leaked;
+        self.text = text.into().into();
         self.state = None;
     }
 

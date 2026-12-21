@@ -6,21 +6,15 @@ use crate::object::{Object, World};
 impl From<SnowNode> for Object {
     fn from(node: SnowNode) -> Self {
         match node {
-            SnowNode::Text { text, id } => {
-                let leaked: &'static str = Box::leak(text.into_boxed_str());
-                Object::from(Text {
-                    id: crate::WidgetId::from_model(id),
-                    text: leaked,
-                    ..Text::default()
-                })
-            }
-            SnowNode::Button { text, id } => {
-                let leaked: &'static str = Box::leak(text.into_boxed_str());
-                Object::from(Button {
-                    text: leaked,
-                    id: crate::WidgetId::from_model(id),
-                })
-            }
+            SnowNode::Text { text, id } => Object::from(Text {
+                id: crate::WidgetId::from_model(id),
+                text: text.into(),
+                ..Text::default()
+            }),
+            SnowNode::Button { text, id } => Object::from(Button {
+                text: text.into(),
+                id: crate::WidgetId::from_model(id),
+            }),
             SnowNode::Row { children } => Object::from(Row {
                 children: children.into_iter().map(Object::from).collect(),
                 ..Row::default()

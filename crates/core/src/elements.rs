@@ -53,7 +53,7 @@ mod tests {
     #[test]
     fn text_without_state_uses_static_text() {
         let text = Text {
-            text: "hello",
+            text: "hello".into(),
             ..Text::default()
         };
 

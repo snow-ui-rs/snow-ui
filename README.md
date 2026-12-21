@@ -63,6 +63,20 @@ On Web, Snow UI currently renders to the browser's DOM rather than drawing its o
   update IDs within a world. Zero requests a recursive update of the given
   control type. Click dispatch uses the widget's own `WidgetId`.
 
+## Text ownership and async callbacks
+
+`Text.text` and `Button.text` use `Arc<str>`. Clones share the current label
+until a setter replaces it. The last owner releases the allocation.
+The `obj!` and `list!` macros convert string literals and owned strings
+automatically. In a plain Rust struct literal, use `text: "Save".into()`.
+
+Native `#[element]` button clicks and form submissions run on a shared
+background runtime. Web callbacks use the browser executor. Dispatch
+returns before completion. Clicks on one button are serialized. Keep
+callbacks asynchronous so other tasks can make progress. Form submissions
+capture input values and branch selection at click time. Form reset and
+callbacks registered directly with `register_click_handler` run synchronously.
+
 ## Example: A lovely girl
 
 A minimal example demonstrating a virtual world and a typical element with attributes and actions.

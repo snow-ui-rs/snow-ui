@@ -5,6 +5,7 @@ use syn::{Data, DeriveInput, Fields};
 
 pub(crate) fn derive(input: DeriveInput) -> proc_macro2::TokenStream {
     let name = input.ident;
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
     // Parse optional helper attribute: `#[into_object(expr = "...")]` or `#[into_object(field = "...")]`
     let mut attr_expr: Option<syn::LitStr> = None;
@@ -37,23 +38,17 @@ pub(crate) fn derive(input: DeriveInput) -> proc_macro2::TokenStream {
         }
     }
 
-    match input.data {
+    let body = match input.data {
         Data::Struct(ref s) => match &s.fields {
             // User provided an `expr` override
             Fields::Unnamed(fields) if fields.unnamed.len() == 1 && attr_expr.is_some() => {
                 let expr = attr_expr.unwrap().value();
                 let tokens: proc_macro2::TokenStream =
                     expr.parse().expect("failed to parse into_object expr");
-                quote! {
-                    impl ::snow_ui::IntoObject for #name {
-                        fn into_object(self) -> ::snow_ui::Object {
-                            #tokens
-                        }
-                    }
-                }
+                tokens
             }
             Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
-                gen_unnamed_single_field(&name, &fields.unnamed.iter().next().unwrap().ty)
+                quote! { self.0.into() }
             }
             // User provided a `field` override for a named struct
             Fields::Named(fields) if attr_field.is_some() => {
@@ -63,107 +58,21 @@ pub(crate) fn derive(input: DeriveInput) -> proc_macro2::TokenStream {
                     .iter()
                     .find(|f| f.ident.as_ref().map(|i| i == chosen).unwrap_or(false))
                     .expect("specified field not found");
-                gen_named_field_conversion(&name, chosen, &actual_field.ty)
+                let field = actual_field.ident.as_ref().unwrap();
+                quote! { self.#field.into() }
             }
-            _ => {
-                quote! {
-                    impl ::snow_ui::IntoObject for #name {
-                        fn into_object(self) -> ::snow_ui::Object {
-                            self.into()
-                        }
-                    }
-                }
-            }
+            _ => quote! { self.into() },
         },
-        _ => quote! {
-            compile_error!("IntoObject can only be derived for structs");
-        },
-    }
-}
-
-/// Generate `IntoObject` for a tuple struct with a single unnamed field.
-fn gen_unnamed_single_field(name: &syn::Ident, field_ty: &syn::Type) -> proc_macro2::TokenStream {
-    if let syn::Type::Reference(r) = field_ty {
-        return gen_ref_conversion(name, quote!(self.0), r);
-    }
-    if let syn::Type::Path(p) = field_ty
-        && p.path.segments.last().unwrap().ident == "String"
-    {
-        return quote! {
-            impl ::snow_ui::IntoObject for #name {
-                fn into_object(self) -> ::snow_ui::Object {
-                    self.0.into()
-                }
-            }
-        };
-    }
-    // Fallback
+        _ => {
+            return quote! {
+                compile_error!("IntoObject can only be derived for structs");
+            };
+        }
+    };
     quote! {
-        impl ::snow_ui::IntoObject for #name {
+        impl #impl_generics ::snow_ui::IntoObject for #name #ty_generics #where_clause {
             fn into_object(self) -> ::snow_ui::Object {
-                self.0.into()
-            }
-        }
-    }
-}
-
-/// Generate `IntoObject` for a named struct field.
-fn gen_named_field_conversion(
-    name: &syn::Ident,
-    field_ident: &syn::Ident,
-    field_ty: &syn::Type,
-) -> proc_macro2::TokenStream {
-    if let syn::Type::Reference(r) = field_ty {
-        return gen_ref_conversion(name, quote!(self.#field_ident), r);
-    }
-    if let syn::Type::Path(p) = field_ty
-        && p.path.segments.last().unwrap().ident == "String"
-    {
-        return quote! {
-            impl ::snow_ui::IntoObject for #name {
-                fn into_object(self) -> ::snow_ui::Object {
-                    self.#field_ident.into()
-                }
-            }
-        };
-    }
-    // Fallback
-    quote! {
-        impl ::snow_ui::IntoObject for #name {
-            fn into_object(self) -> ::snow_ui::Object {
-                self.#field_ident.into()
-            }
-        }
-    }
-}
-
-/// Generate conversion for a reference type field (handles `&'static str` vs non-static).
-fn gen_ref_conversion(
-    name: &syn::Ident,
-    accessor: proc_macro2::TokenStream,
-    r: &syn::TypeReference,
-) -> proc_macro2::TokenStream {
-    let is_static = r
-        .lifetime
-        .as_ref()
-        .map(|lt| lt.ident == "static")
-        .unwrap_or(false);
-
-    if is_static {
-        quote! {
-            impl ::snow_ui::IntoObject for #name {
-                fn into_object(self) -> ::snow_ui::Object {
-                    ::snow_ui::Text { text: #accessor, .. ::snow_ui::default() }.into()
-                }
-            }
-        }
-    } else {
-        quote! {
-            impl ::snow_ui::IntoObject for #name {
-                fn into_object(self) -> ::snow_ui::Object {
-                    let s: &'static str = Box::leak(#accessor.to_owned().into_boxed_str());
-                    ::snow_ui::Text { text: s, .. ::snow_ui::default() }.into()
-                }
+                #body
             }
         }
     }

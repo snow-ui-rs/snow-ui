@@ -20,6 +20,51 @@ where
     wasm_bindgen_futures::spawn_local(future);
 }
 
+/// Move the factory to a shared worker before constructing the future.
+/// ClickHandler futures may contain thread-local, non-Send state.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn spawn_callback<F, Fut>(start: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + 'static,
+{
+    use futures::{FutureExt, StreamExt, channel::mpsc, future::LocalBoxFuture};
+    type Job = Box<dyn FnOnce() -> LocalBoxFuture<'static, ()> + Send>;
+    static WORKER: std::sync::OnceLock<mpsc::UnboundedSender<Job>> = std::sync::OnceLock::new();
+
+    let sender = WORKER.get_or_init(|| {
+        let (sender, jobs) = mpsc::unbounded::<Job>();
+        std::thread::Builder::new()
+            .name("snow-ui-callbacks".into())
+            .spawn(move || {
+                run(jobs.for_each_concurrent(None, |job| async move {
+                    let task = std::panic::AssertUnwindSafe(async move { job().await });
+                    if task.catch_unwind().await.is_err() {
+                        tracing::error!("UI callback panicked");
+                    }
+                    crate::request_render_refresh_for_active_window();
+                }));
+            })
+            .expect("failed to start callback worker");
+        sender
+    });
+    if sender
+        .unbounded_send(Box::new(move || Box::pin(start())))
+        .is_err()
+    {
+        tracing::error!("callback worker disconnected");
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn spawn_callback<F, Fut>(start: F)
+where
+    F: FnOnce() -> Fut + 'static,
+    Fut: std::future::Future<Output = ()> + 'static,
+{
+    crate::run_async(async move { start().await });
+}
+
 /// Dropping this handle cancels future ticks. A callback already running can finish.
 #[must_use = "keep the handle alive for as long as the timer should run"]
 #[derive(Debug)]

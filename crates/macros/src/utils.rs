@@ -21,6 +21,25 @@ pub(crate) fn add_defaults_to_expr(e: &mut syn::Expr) {
                 add_defaults_to_expr(&mut field.expr);
             }
 
+            // Preserve literal syntax and convert owned strings once at the DSL boundary.
+            if es
+                .path
+                .segments
+                .last()
+                .is_some_and(|s| s.ident == "Text" || s.ident == "Button")
+            {
+                for field in &mut es.fields {
+                    if let syn::Member::Named(name) = &field.member
+                        && name == "text"
+                        && !matches!(&field.expr, syn::Expr::MethodCall(call) if call.method == "into")
+                    {
+                        let value = &field.expr;
+                        field.expr = syn::parse_quote!((#value).into());
+                        field.colon_token = Some(Default::default());
+                    }
+                }
+            }
+
             // Wrap Form submit_handler bare paths.
             if is_form_path(&es.path) {
                 for field in es.fields.iter_mut() {

@@ -454,7 +454,7 @@ fn library_world_applies_runtime_message_to_button_text() {
 
     match &world.root {
         crate::object::Object::Element(crate::elements::Element::Button(button)) => {
-            assert_eq!(button.text, "Clicked 3 times");
+            assert_eq!(button.text.as_ref(), "Clicked 3 times");
         }
         other => panic!("unexpected object shape: {other:?}"),
     }

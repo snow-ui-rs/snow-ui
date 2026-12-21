@@ -2,8 +2,6 @@
 
 use quote::quote;
 
-use crate::utils::add_defaults_to_expr;
-
 /// Logic for `obj!(...)`.
 ///
 /// Two modes:
@@ -26,24 +24,7 @@ pub(crate) fn expand(input: proc_macro2::TokenStream) -> proc_macro2::TokenStrea
 
     // Otherwise parse as an expression.
     match syn::parse2::<syn::Expr>(input) {
-        Ok(mut expr) => {
-            if let syn::Expr::Struct(es) = &mut expr {
-                // Recurse into fields to add defaults to nested struct literals.
-                for field in es.fields.iter_mut() {
-                    add_defaults_to_expr(&mut field.expr);
-                }
-
-                // If no `..rest` on the top-level struct, rebuild with defaults.
-                if es.rest.is_none() {
-                    let path = &es.path;
-                    let fields: Vec<proc_macro2::TokenStream> =
-                        es.fields.iter().map(|f| quote! { #f }).collect();
-                    let rebuilt =
-                        quote! { #path { #(#fields),* , .. ::snow_ui::prelude::default() } };
-                    expr = syn::parse2(rebuilt).expect("failed to build nested defaulting struct");
-                }
-            }
-
+        Ok(expr) => {
             quote! {
                 {
                     #[allow(clippy::needless_update)]

@@ -234,7 +234,7 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
             element
         }
         SnowElement::Button(button) => {
-            let button_element = element_with_text(document, "button", button.text);
+            let button_element = element_with_text(document, "button", &button.text);
             set_widget_id(&button_element, button.id);
             let widget_id = button.id;
             let callback = Closure::<dyn FnMut(Event)>::new(move |_| click(widget_id));
@@ -254,7 +254,7 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
                 )
                 .expect("failed to style Snow UI form buttons");
 
-            let submit = element_with_text(document, "button", form.submit_button.text);
+            let submit = element_with_text(document, "button", &form.submit_button.text);
             set_widget_id(&submit, form.submit_button.id);
             submit
                 .set_attribute("type", "button")
@@ -268,13 +268,13 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
                 .append_child(&submit)
                 .expect("failed to append Snow UI submit button");
 
-            let reset = element_with_text(document, "button", form.reset_button.text);
+            let reset = element_with_text(document, "button", &form.reset_button.text);
             set_widget_id(&reset, form.reset_button.id);
             reset
                 .set_attribute("type", "button")
                 .expect("failed to set Snow UI reset button type");
             reset
-                .set_attribute("value", form.reset_button.text)
+                .set_attribute("value", &form.reset_button.text)
                 .expect("failed to set Snow UI reset button value");
             let reset_id = form.reset_button.id;
             let reset_callback = Closure::<dyn FnMut(Event)>::new(move |_| {

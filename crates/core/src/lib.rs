@@ -171,6 +171,20 @@ where
     });
 }
 
+/// Register a generated button without requiring its future to be Send.
+#[doc(hidden)]
+pub fn register_button_handler<T: ClickHandler + Send + 'static>(id: WidgetId, handler: T) {
+    // Only callbacks for this button share the lock. Other controls can
+    // continue to run while this handler is waiting for an async operation.
+    let handler = std::sync::Arc::new(tokio::sync::Mutex::new(handler));
+    register_click_handler(id, move || {
+        let handler = handler.clone();
+        runtime::spawn_callback(move || async move {
+            handler.lock().await.on_click().await;
+        });
+    });
+}
+
 /// Dispatch the click callback associated with exactly one control identity.
 pub fn trigger_click_handler(id: WidgetId) {
     let handler = get_click_handlers()

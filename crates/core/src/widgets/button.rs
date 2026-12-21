@@ -9,35 +9,35 @@ use crate::types::WidgetId;
 
 #[derive(Debug, Clone)]
 pub struct Button {
-    pub text: &'static str,
+    pub text: std::sync::Arc<str>,
     pub id: WidgetId,
 }
 
 impl Default for Button {
     fn default() -> Self {
         Self {
-            text: "",
+            text: Default::default(),
             id: WidgetId::new(),
         }
     }
 }
 
 impl Button {
-    pub fn new(text: &'static str) -> Self {
+    pub fn new(text: impl Into<std::sync::Arc<str>>) -> Self {
         Self {
-            text,
+            text: text.into(),
             ..Self::default()
         }
     }
 
     pub fn set_text(&mut self, text: impl Into<String>) {
-        self.text = Box::leak(text.into().into_boxed_str());
+        self.text = text.into().into();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn into_masonry_widget(&self) -> NewWidget<Flex> {
         let mut column = Flex::column();
-        column = column.with_fixed(NewWidget::new(MasonryButton::with_text(self.text)));
+        column = column.with_fixed(NewWidget::new(MasonryButton::with_text(self.text.clone())));
         NewWidget::new(column)
     }
 }

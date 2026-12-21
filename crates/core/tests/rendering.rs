@@ -213,3 +213,66 @@ async fn direct_writes_update_bound_text_without_replacing_unchanged_nodes() {
     snow_ui::launch(World::default);
     root.remove();
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn dynamic_text_is_released_after_the_last_owner_drops() {
+    use snow_ui::{Element, SnowNode};
+    use std::sync::Arc;
+
+    let Object::Element(Element::Text(mut label)) = Object::from(SnowNode::text(1, "before"))
+    else {
+        unreachable!()
+    };
+    let Object::Element(Element::Button(mut button)) = Object::from(SnowNode::button(2, "before"))
+    else {
+        unreachable!()
+    };
+    let clone = button.clone();
+    let original = Arc::downgrade(&button.text);
+    button.set_text("after");
+    assert_eq!(clone.text.as_ref(), "before");
+    drop(clone);
+    assert!(original.upgrade().is_none());
+
+    for index in 0..1000 {
+        let previous_label = Arc::downgrade(&label.text);
+        let previous_button = Arc::downgrade(&button.text);
+        label.set_text(format!("label {index}"));
+        button.set_text(format!("button {index}"));
+        assert!(previous_label.upgrade().is_none());
+        assert!(previous_button.upgrade().is_none());
+    }
+    assert_eq!(label.visible_text(), "label 999");
+    assert_eq!(button.text.as_ref(), "button 999");
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn macros_accept_owned_and_borrowed_labels() {
+    #[derive(IntoObject)]
+    struct Borrowed<'a>(&'a str);
+    #[derive(IntoObject)]
+    struct Owned(String);
+    let items: Vec<Object> = {
+        let source = String::from("雪");
+        let text = source.as_str();
+        let first: Object = obj!(Text { text });
+        list![
+            first,
+            Borrowed(text),
+            Owned(source.clone()),
+            Button {
+                text: format!("{source}!")
+            }
+        ]
+    };
+    for item in &items[..3] {
+        assert!(
+            matches!(item, Object::Element(snow_ui::Element::Text(label)) if label.visible_text() == "雪")
+        );
+    }
+    assert!(
+        matches!(&items[3], Object::Element(snow_ui::Element::Button(button)) if button.text.as_ref() == "雪!")
+    );
+}

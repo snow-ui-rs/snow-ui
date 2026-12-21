@@ -102,14 +102,39 @@ impl Form {
         }
         let mut buttons = Flex::row().main_axis_alignment(MainAxisAlignment::Center);
         buttons = buttons.with_fixed(NewWidget::new(MasonryButton::with_text(
-            self.submit_button.text,
+            self.submit_button.text.clone(),
         )));
         buttons = buttons.with_fixed(NewWidget::new(MasonryButton::with_text(
-            self.reset_button.text,
+            self.reset_button.text.clone(),
         )));
         column =
             column.with_fixed(NewWidget::new(buttons).with_props(Dimensions::width(Dim::Stretch)));
         NewWidget::new(column).with_props(Dimensions::width(Dim::MaxContent))
+    }
+
+    // Cloning a widget normally shares its live state. Freeze inputs and
+    // branch selection before returning control to the event loop.
+    fn submission_snapshot(&self) -> Self {
+        fn freeze(children: &mut [Object]) {
+            for Object::Element(element) in children {
+                match element {
+                    Element::TextInput(field) => field.value = crate::State::new(field.value.get()),
+                    Element::Board(board) => freeze(&mut board.children),
+                    Element::Card(card) => freeze(&mut card.children),
+                    Element::Row(row) => freeze(&mut row.children),
+                    Element::Form(form) => freeze(&mut form.children),
+                    Element::Switch(switch) => {
+                        switch.active = switch.active_index();
+                        switch.selection = Default::default();
+                        freeze(&mut switch.children);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut snapshot = self.clone();
+        freeze(&mut snapshot.children);
+        snapshot
     }
 
     fn collect_fields<'a>(obj: &'a Object, output: &mut Vec<&'a crate::widgets::TextInput>) {
@@ -228,31 +253,17 @@ impl From<Form> for Element {
 impl IntoObject for Form {
     fn into_object(self) -> Object {
         let submit_id = self.submit_button.id;
-        let submit_handler = self.submit_handler.clone();
-        let submit_form = self.clone();
+        let form = self.clone();
         crate::register_click_handler(submit_id, move || {
-            let submit_handler = submit_handler.clone();
-            let submit_form = submit_form.clone();
-            let submit = async move {
+            let snapshot = form.submission_snapshot();
+            crate::runtime::spawn_callback(move || async move {
                 // Handler errors can contain submitted credentials or server responses.
-                if submit_handler.call_box(&submit_form).await.is_err() {
-                    tracing::warn!(form_id = submit_form.id.get(), "form submission failed");
+                if snapshot.submit_handler.call_box(&snapshot).await.is_err() {
+                    tracing::warn!(form_id = snapshot.id.get(), "form submission failed");
                 } else {
-                    tracing::debug!(form_id = submit_form.id.get(), "form submission completed");
+                    tracing::debug!(form_id = snapshot.id.get(), "form submission completed");
                 }
-            };
-            #[cfg(not(target_arch = "wasm32"))]
-            if std::thread::spawn(move || crate::run_async(submit))
-                .join()
-                .is_err()
-            {
-                tracing::error!(
-                    button_id = submit_id.get(),
-                    "form submission thread panicked"
-                );
-            }
-            #[cfg(target_arch = "wasm32")]
-            crate::run_async(submit);
+            });
         });
         let reset_id = self.reset_button.id;
         let reset_form = self.clone();

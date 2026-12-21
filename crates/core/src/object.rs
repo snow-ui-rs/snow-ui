@@ -266,11 +266,24 @@ impl From<TextClock> for Object {
 
 impl From<u128> for Object {
     fn from(n: u128) -> Self {
-        // Convert number to a textual representation for demonstration.
-        let s = format!("{}", n);
-        let leaked: &'static str = Box::leak(s.into_boxed_str());
+        n.to_string().into()
+    }
+}
+
+impl From<&str> for Object {
+    fn from(text: &str) -> Self {
         Text {
-            text: leaked,
+            text: text.into(),
+            ..Text::default()
+        }
+        .into()
+    }
+}
+
+impl From<String> for Object {
+    fn from(text: String) -> Self {
+        Text {
+            text: text.into(),
             ..Text::default()
         }
         .into()

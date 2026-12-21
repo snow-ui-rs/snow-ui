@@ -259,7 +259,7 @@ fn gen_into_object(
                             let value = self;
                             #(value.#timer_fields.start();)*
                         }
-                        ::snow_ui::Text { text: "", .. ::snow_ui::prelude::default() }.into()
+                        ::snow_ui::Text::default().into()
                     }
                 }
             }
@@ -327,26 +327,8 @@ fn gen_single_field_into_object(
 
     let button_click_registration = if is_button {
         quote! {
-            let rc = ::std::sync::Arc::new(::std::sync::Mutex::new(self));
-            let click_rc = rc.clone();
-            let button = rc.lock().unwrap().#accessor.clone();
-            ::snow_ui::register_click_handler(button.id, move || {
-                let handler = click_rc.clone();
-                #[cfg(not(target_arch = "wasm32"))]
-                let join_handle = std::thread::spawn(move || {
-                    ::snow_ui::run_async(async move {
-                        let mut target = handler.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                        <#name as ::snow_ui::ClickHandler>::on_click(&mut *target).await;
-                    });
-                });
-                #[cfg(not(target_arch = "wasm32"))]
-                let _ = join_handle.join();
-                #[cfg(target_arch = "wasm32")]
-                ::snow_ui::run_async(async move {
-                    let mut target = handler.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    <#name as ::snow_ui::ClickHandler>::on_click(&mut *target).await;
-                });
-            });
+            let button = self.#accessor.clone();
+            ::snow_ui::register_button_handler(button.id, self);
             button.into()
         }
     } else {
@@ -366,7 +348,6 @@ fn gen_single_field_into_object(
             #struct_item
             #default_impl
             impl ::snow_ui::IntoObject for #name {
-                #[allow(clippy::await_holding_lock)]
                 fn into_object(self) -> ::snow_ui::Object {
                     if ::snow_ui::has_registered_handlers::<#name>() {
                         let rc = ::std::sync::Arc::new(::std::sync::Mutex::new(self));

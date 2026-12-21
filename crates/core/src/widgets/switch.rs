@@ -89,11 +89,11 @@ mod tests {
         let mut switch = Switch {
             children: vec![
                 Object::from(Text {
-                    text: "first",
+                    text: "first".into(),
                     ..Text::default()
                 }),
                 Object::from(Text {
-                    text: "second",
+                    text: "second".into(),
                     ..Text::default()
                 }),
             ],

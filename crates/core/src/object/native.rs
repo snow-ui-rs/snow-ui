@@ -40,7 +40,7 @@ impl Native {
     fn button(&mut self, button: &crate::Button) -> NewWidget<MasonryButton> {
         let tag = WidgetTag::unique();
         self.clicks.push((tag, button.id));
-        NewWidget::new(MasonryButton::with_text(button.text)).with_tag(tag)
+        NewWidget::new(MasonryButton::with_text(button.text.clone())).with_tag(tag)
     }
 
     pub fn branch(
