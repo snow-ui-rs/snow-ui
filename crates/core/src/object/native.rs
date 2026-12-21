@@ -101,13 +101,12 @@ impl Object {
                 return NewWidget::new(column.with_fixed(contents)).with_tag(slot);
             }
             Element::Text(text) => {
-                let value = text.visible_text();
-                let mut label = NewWidget::new(Label::new(value.as_str()));
-                if text.state.is_some() {
+                let label = if text.state.is_some() {
                     let tag = WidgetTag::unique();
-                    region.labels.push(Binding::new(tag, text.clone(), value));
-                    label = label.with_tag(tag);
-                }
+                    NewWidget::new(Label::new(region.bind_label(tag, text))).with_tag(tag)
+                } else {
+                    NewWidget::new(Label::new(text.text.clone()))
+                };
                 column = column.with_fixed(label);
             }
             Element::Button(button) => column = column.with_fixed(region.platform.button(button)),
@@ -125,11 +124,8 @@ impl Object {
                     row = row.with_fixed(NewWidget::new(Label::new(input.label)));
                 }
                 let tag = WidgetTag::unique();
-                let value = input.value.get();
-                let area = NewWidget::new(TextArea::new_editable(&value)).with_tag(tag);
-                region
-                    .inputs
-                    .push(Binding::new(tag, input.value.clone(), value));
+                let value = region.bind_input(tag, &input.value);
+                let area = NewWidget::new(TextArea::new_editable(value)).with_tag(tag);
                 let field = MasonryTextInput::from_text_area(area).with_placeholder(input.name);
                 let width = input.name.chars().count() as f64 * 12.0 + 24.0;
                 row = row.with_fixed(NewWidget::new(

@@ -6,6 +6,7 @@ use super::{SnowMessage, SnowNode, SnowUpdate, SnowWorld};
 fn button_click_updates_live_world_text() {
     let mut adapter = MasonryAdapter::new();
     let initial = SnowWorld {
+        data: Default::default(),
         root: SnowNode::Column {
             children: vec![
                 SnowNode::Text {
@@ -22,6 +23,7 @@ fn button_click_updates_live_world_text() {
     adapter.set_world(initial.clone());
 
     let next = SnowWorld {
+        data: Default::default(),
         root: SnowNode::Column {
             children: vec![
                 SnowNode::Text {
@@ -53,6 +55,7 @@ fn button_click_updates_live_world_text() {
 fn adapter_syncs_state_from_world() {
     let mut adapter = MasonryAdapter::new();
     adapter.set_world(SnowWorld {
+        data: Default::default(),
         root: SnowNode::Column {
             children: vec![
                 SnowNode::Text {
@@ -124,6 +127,7 @@ fn button_click_message_creates_expected_updates() {
 fn runtime_mount_and_dispatch_update_world() {
     let mut runtime = super::SnowRuntime::new();
     let world = SnowWorld {
+        data: Default::default(),
         root: SnowNode::Column {
             children: vec![
                 SnowNode::Text {
@@ -152,6 +156,7 @@ fn runtime_mount_and_dispatch_update_world() {
 fn runtime_step_handles_message_and_renders() {
     let mut runtime = super::SnowRuntime::new();
     runtime.mount(SnowWorld {
+        data: Default::default(),
         root: SnowNode::Column {
             children: vec![
                 SnowNode::Text {
@@ -178,6 +183,7 @@ fn runtime_step_handles_message_and_renders() {
 #[test]
 fn app_wrapper_steps_world_and_updates_button() {
     let mut app = super::SnowApp::new(SnowWorld {
+        data: Default::default(),
         root: SnowNode::Column {
             children: vec![
                 SnowNode::Text {
@@ -204,6 +210,7 @@ fn app_wrapper_steps_world_and_updates_button() {
 #[test]
 fn app_run_updates_and_renders_in_one_call() {
     let mut app = super::SnowApp::new(SnowWorld {
+        data: Default::default(),
         root: SnowNode::Column {
             children: vec![
                 SnowNode::Text {

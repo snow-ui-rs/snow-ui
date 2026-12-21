@@ -47,8 +47,10 @@ On Web, Snow UI currently renders to the browser's DOM rather than drawing its o
   for the initial branch, then use `switch_to` and `active_index` at runtime.
 - On desktop and Web, `State::set`, `State::update` and `Switch::switch_to`
   schedule a refresh. Multiple pending writes share a refresh. A raw
-  `borrow_mut()` guard does not schedule one. A refresh checks mounted bindings
-  and writes only changed values. Clock ticks check only mounted clocks.
+  `borrow_mut()` guard does not schedule one. Each label and input tracks the states
+  it reads. A write reevaluates dependent bindings and only changed values
+  reach the platform. Conditional bindings update their subscriptions on
+  each evaluation. Bindings without state reads run on every refresh. Clock ticks check only mounted clocks.
 - Switching branches releases the outgoing platform widgets and DOM listeners.
   The world retains the branch models, including input values and nested switch
   selections. Returning to a branch creates fresh platform widgets. Focus and
@@ -63,12 +65,24 @@ On Web, Snow UI currently renders to the browser's DOM rather than drawing its o
   update IDs within a world. Zero requests a recursive update of the given
   control type. Click dispatch uses the widget's own `WidgetId`.
 
+`SnowComponent` now reexports `SnowNode`, and `SnowView` reexports
+`SnowComponentInstance`. Use `SnowView::new(component)` for the default
+instance ID. Use `SnowWorld::new(root)` or supply `data` in struct literals.
+When matching nodes, handle `SnowNode::Widget` for live controls such as
+text inputs and switches. Converting a world preserves its application data.
+
 ## Text ownership and async callbacks
 
 `Text.text` and `Button.text` use `Arc<str>`. Clones share the current label
 until a setter replaces it. The last owner releases the allocation.
 The `obj!` and `list!` macros convert string literals and owned strings
 automatically. In a plain Rust struct literal, use `text: "Save".into()`.
+
+For manual message registration, wrap the handler in
+`Arc::new(HandlerMutex::new(handler))` and access it with `.lock().await`.
+The element macros do this automatically. Messages for one instance run
+serially, so avoid waiting for a reply from the same instance. Other
+instances can run while a handler awaits a future.
 
 Native `#[element]` button clicks and form submissions run on a shared
 background runtime. Web callbacks use the browser executor. Dispatch

@@ -208,13 +208,13 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
             node
         }
         SnowElement::Text(text) => {
-            let value = text.visible_text();
-            let element = element_with_text(document, "span", &value);
-            if text.state.is_some() {
-                region
-                    .labels
-                    .push(Binding::new(element.clone(), text.clone(), value));
-            }
+            let element = document.create_element("span").unwrap();
+            let value = if text.state.is_some() {
+                region.bind_label(element.clone(), text)
+            } else {
+                text.text.as_ref()
+            };
+            element.set_text_content(Some(value));
             element
                 .set_attribute("data-snow-text", "")
                 .expect("failed to tag Snow UI text");
@@ -314,7 +314,6 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
                     .set_attribute("maxlength", &input.max_len.to_string())
                     .expect("failed to set Snow UI input length");
             }
-            let current_value = input.value.get();
             input_element
                 .set_attribute("value", &input.initial_value)
                 .expect("failed to set Snow UI initial input value");
@@ -322,12 +321,7 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
                 .clone()
                 .dyn_into()
                 .expect("Snow UI input should be an HtmlInputElement");
-            html_input.set_value(&current_value);
-            region.inputs.push(Binding::new(
-                html_input.clone(),
-                input.value.clone(),
-                current_value,
-            ));
+            html_input.set_value(region.bind_input(html_input.clone(), &input.value));
             let input_callback = Closure::<dyn FnMut(Event)>::new(move |_| {
                 MOUNT.with_borrow_mut(|region| {
                     region.find(&mut |part| {

@@ -1,5 +1,6 @@
 //! One region owns the platform resources between switch boundaries.
 //! Replacing a branch drops its descendants, never its siblings.
+use crate::dependency::{Dirty, Subscription, Target};
 use crate::{Object, State, Switch, Text, TextClock};
 
 pub(crate) trait Platform: Default + Sized {
@@ -10,7 +11,9 @@ pub(crate) trait Platform: Default + Sized {
 
 pub(crate) struct Region<P: Platform> {
     pub platform: P,
-    pub labels: Vec<Binding<P::Label, Text>>,
+    dirty: Dirty,
+    untracked: std::collections::BTreeSet<usize>,
+    labels: Vec<Binding<P::Label, Text>>,
     pub clocks: Vec<Binding<P::Label, TextClock>>,
     pub inputs: Vec<Binding<P::Input, State<String>>>,
     branches: Vec<Branch<P>>,
@@ -27,6 +30,7 @@ pub(crate) struct Binding<H, S> {
     pub handle: H,
     pub source: S,
     value: String,
+    subscription: Option<Subscription>,
 }
 
 impl<H, S> Binding<H, S> {
@@ -35,6 +39,7 @@ impl<H, S> Binding<H, S> {
             handle,
             source,
             value,
+            subscription: None,
         }
     }
 
@@ -64,6 +69,8 @@ impl<P: Platform> Default for Region<P> {
         Self {
             platform: P::default(),
             labels: vec![],
+            dirty: Default::default(),
+            untracked: Default::default(),
             clocks: vec![],
             inputs: vec![],
             branches: vec![],
@@ -90,12 +97,53 @@ impl<P: Platform> Region<P> {
         result
     }
 
-    pub fn refresh(&mut self, renderer: &mut impl Render<P>) {
-        for binding in &mut self.labels {
-            binding.update(binding.source.visible_text(), |h, v| renderer.label(h, v));
+    pub fn bind_label(&mut self, handle: P::Label, text: &Text) -> &str {
+        let index = self.labels.len();
+        let (value, subscription) =
+            Subscription::track(&self.dirty, Target::Label(index), || text.visible_text());
+        if subscription.is_empty() {
+            self.untracked.insert(index);
         }
-        for binding in &mut self.inputs {
-            binding.update(binding.source.get(), |h, v| renderer.input(h, v));
+        let mut binding = Binding::new(handle, text.clone(), value);
+        binding.subscription = Some(subscription);
+        self.labels.push(binding);
+        &self.labels[index].value
+    }
+
+    pub fn bind_input(&mut self, handle: P::Input, source: &State<String>) -> &str {
+        let index = self.inputs.len();
+        let (value, subscription) =
+            Subscription::track(&self.dirty, Target::Input(index), || source.get());
+        let mut binding = Binding::new(handle, source.clone(), value);
+        binding.subscription = Some(subscription);
+        self.inputs.push(binding);
+        &self.inputs[index].value
+    }
+
+    pub fn refresh(&mut self, renderer: &mut impl Render<P>) {
+        // Drain before evaluating user closures. Concurrent writes queue another pass.
+        let mut pending = std::mem::take(&mut *self.dirty.lock().unwrap());
+        // Custom callbacks that use no State can still depend on external data.
+        pending.extend(self.untracked.iter().copied().map(Target::Label));
+        for target in pending {
+            match target {
+                Target::Label(index) => {
+                    let binding = &mut self.labels[index];
+                    let (value, subscription) =
+                        Subscription::track(&self.dirty, target, || binding.source.visible_text());
+                    if subscription.is_empty() {
+                        self.untracked.insert(index);
+                    } else {
+                        self.untracked.remove(&index);
+                    }
+                    binding.subscription = Some(subscription);
+                    binding.update(value, |h, v| renderer.label(h, v));
+                }
+                Target::Input(index) => {
+                    let binding = &mut self.inputs[index];
+                    binding.update(binding.source.get(), |h, v| renderer.input(h, v));
+                }
+            }
         }
         for branch in &mut self.branches {
             let index = branch.switch.active_index();
@@ -200,5 +248,81 @@ mod tests {
                 .to_string(),
             "updated"
         );
+    }
+}
+
+#[cfg(test)]
+mod dependency_tests {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[derive(Default)]
+    struct Recorder(Vec<(usize, String)>);
+
+    impl Platform for Recorder {
+        type Slot = ();
+        type Label = usize;
+        type Input = usize;
+    }
+
+    impl Render<Recorder> for Recorder {
+        fn replace(&mut self, _: &(), _: Option<&Object>, _: &mut Region<Recorder>) {
+            unreachable!()
+        }
+        fn label(&mut self, handle: &usize, value: &str) {
+            self.0.push((*handle, value.into()));
+        }
+        fn input(&mut self, handle: &usize, value: &str) {
+            self.label(handle, value);
+        }
+    }
+
+    #[test]
+    fn conditional_dependencies_follow_reads_and_coalesce_writes() {
+        let mut region = Region::<Recorder>::default();
+        let mut output = Recorder::default();
+        let choose_a = State::new(true);
+        let a = State::new(String::from("a"));
+        let b = State::new(String::from("b"));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let text = Text {
+            state: Some(Arc::new({
+                let (choose, a, b, reads) = (choose_a.clone(), a.clone(), b.clone(), reads.clone());
+                move || {
+                    reads.fetch_add(1, Ordering::Relaxed);
+                    if choose.get() {
+                        a.get()
+                    } else {
+                        b.borrow().clone()
+                    }
+                }
+            })),
+            ..Default::default()
+        };
+        assert_eq!(region.bind_label(1, &text), "a");
+        region.bind_input(2, &b);
+        b.set("new".into());
+        region.refresh(&mut output);
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        assert_eq!(output.0, [(2, "new".into())]);
+        choose_a.set(false);
+        b.set("final".into());
+        b.set("final".into());
+        region.refresh(&mut output);
+        assert_eq!(reads.load(Ordering::Relaxed), 2);
+        a.set("ignored".into());
+        region.refresh(&mut output);
+        assert_eq!(reads.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            output.0,
+            [(2, "new".into()), (1, "final".into()), (2, "final".into())]
+        );
+        let old_queue = region.dirty.clone();
+        drop(region);
+        b.set("unmounted".into());
+        assert!(old_queue.lock().unwrap().is_empty());
     }
 }

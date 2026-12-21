@@ -21,6 +21,7 @@ impl MasonryAdapter {
 
     pub fn set_world(&mut self, world: SnowWorld) {
         self.world = world;
+        self.sync_state_from_world();
     }
 
     pub fn world(&self) -> &SnowWorld {
@@ -34,9 +35,7 @@ impl MasonryAdapter {
 
     pub fn sync_state_from_world(&mut self) {
         self.state.values.clear();
-        self.state
-            .values
-            .extend(self.collect_text_values(&self.world.root));
+        super::SnowComponentInstance::collect_state(&self.world.root, &mut self.state.values);
     }
 
     pub fn apply_update(&mut self, update: &SnowUpdate) {
@@ -44,33 +43,12 @@ impl MasonryAdapter {
         self.sync_state_from_world();
     }
 
-    fn collect_text_values(&self, node: &SnowNode) -> Vec<(u64, String)> {
-        let mut values = Vec::new();
-
-        match node {
-            SnowNode::Text { text, id } => values.push((*id, text.clone())),
-            SnowNode::Button { text, id } => values.push((*id, text.clone())),
-            SnowNode::Row { children }
-            | SnowNode::Column { children }
-            | SnowNode::Box { children, .. } => {
-                for child in children {
-                    values.extend(self.collect_text_values(child));
-                }
-            }
-        }
-
-        values
-    }
-
     pub fn build_world(&self, world: &SnowWorld) -> NewWidget<Flex> {
         NewWidget::new(self.build_node(&world.root))
     }
 
     pub fn handle_message(&mut self, message: &SnowMessage) {
-        for update in message.to_updates() {
-            self.world.apply_update(&update);
-            self.state.apply_update(&update);
-        }
+        self.world.apply_message(message);
         self.sync_state_from_world();
     }
 
@@ -98,6 +76,7 @@ impl MasonryAdapter {
 
     fn build_node(&self, node: &SnowNode) -> Flex {
         match node {
+            SnowNode::Widget(object) => Flex::column().with_fixed(object.into_masonry_widget()),
             SnowNode::Text { text, id } => {
                 let display = self.state.get(*id, text);
                 let mut column = Flex::column();
@@ -153,10 +132,7 @@ impl MasonryAdapter {
     }
 
     pub fn apply_message(&mut self, message: &SnowMessage) {
-        for update in message.to_updates() {
-            self.world.apply_update(&update);
-            self.state.apply_update(&update);
-        }
+        self.world.apply_message(message);
         self.sync_state_from_world();
     }
 

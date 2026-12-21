@@ -90,16 +90,15 @@ impl Object {
     }
 }
 
-// ── From impls ───────────────────────────────────────────────────────────────
-
+/// A root tree and its shared application data. The DSL uses Object by default.
 #[derive(Debug, Clone)]
-pub struct World {
-    pub root: Object,
+pub struct World<Root = Object> {
+    pub root: Root,
     pub data: crate::data::Data,
 }
 
 impl Object {
-    fn collect_button_ids(&self, ids: &mut Vec<u64>) {
+    pub(crate) fn collect_button_ids(&self, ids: &mut Vec<u64>) {
         let Object::Element(element) = self;
         let children = match element {
             Element::Button(button) => return ids.push(button.id.update_id()),

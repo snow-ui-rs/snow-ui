@@ -7,9 +7,8 @@
 pub struct HandlerRegistryEntry {
     /// TypeId of the element type this handler is for
     pub element_type_id: fn() -> std::any::TypeId,
-    /// Registers the handler onto the given `Arc<Mutex<dyn Any + Send + Sync>>` element instance.
-    /// Returns `true` if the element was the expected type and registration succeeded.
-    pub register_fn: fn(&std::sync::Arc<std::sync::Mutex<dyn std::any::Any + Send + Sync>>),
+    /// Erase the whole lock so registration never has to lock or cast its contents.
+    pub register_fn: fn(std::sync::Arc<dyn std::any::Any + Send + Sync>),
 }
 
 inventory::collect!(HandlerRegistryEntry);
@@ -17,17 +16,12 @@ inventory::collect!(HandlerRegistryEntry);
 /// Register all handlers for a given element instance using the inventory.
 /// This is called from the generated `into_object()` method.
 pub fn register_handlers_for_instance<T: 'static + Send + Sync>(
-    instance: &std::sync::Arc<std::sync::Mutex<T>>,
+    instance: &std::sync::Arc<crate::HandlerMutex<T>>,
 ) {
     let target_type_id = std::any::TypeId::of::<T>();
-    // Create an Arc<Mutex<dyn Any + Send + Sync>> from the instance for type-erased registration
-    let any_arc: std::sync::Arc<std::sync::Mutex<dyn std::any::Any + Send + Sync>> =
-        std::sync::Arc::clone(instance)
-            as std::sync::Arc<std::sync::Mutex<dyn std::any::Any + Send + Sync>>;
-
     for entry in inventory::iter::<HandlerRegistryEntry> {
         if (entry.element_type_id)() == target_type_id {
-            (entry.register_fn)(&any_arc);
+            (entry.register_fn)(instance.clone());
         }
     }
 }

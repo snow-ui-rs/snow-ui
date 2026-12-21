@@ -1,44 +1,16 @@
-use super::SnowNode;
+use super::{SnowMessage, SnowNode, SnowUpdate};
 use crate::{Object, World};
 use std::collections::HashMap;
 
-#[derive(Clone, Debug)]
-pub enum SnowComponent {
-    Text {
-        text: String,
-        id: u64,
-    },
-    Button {
-        text: String,
-        id: u64,
-    },
-    Row {
-        children: Vec<SnowComponent>,
-    },
-    Column {
-        children: Vec<SnowComponent>,
-    },
-    Box {
-        width: f64,
-        height: f64,
-        children: Vec<SnowComponent>,
-    },
-}
+/// Compatibility names for the shared node and instance types.
+pub use super::SnowNode as SnowComponent;
+pub use SnowComponentInstance as SnowView;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct SnowComponentInstance {
     pub id: u64,
     pub component: SnowComponent,
     pub state: HashMap<u64, String>,
-}
-
-impl Default for SnowComponent {
-    fn default() -> Self {
-        Self::Text {
-            text: String::new(),
-            id: 0,
-        }
-    }
 }
 
 impl SnowComponentInstance {
@@ -52,8 +24,9 @@ impl SnowComponentInstance {
         }
     }
 
-    fn collect_state(component: &SnowComponent, state: &mut HashMap<u64, String>) {
+    pub(super) fn collect_state(component: &SnowComponent, state: &mut HashMap<u64, String>) {
         match component {
+            SnowComponent::Widget(_) => {}
             SnowComponent::Text { text, id } | SnowComponent::Button { text, id } => {
                 state.insert(*id, text.clone());
             }
@@ -67,55 +40,92 @@ impl SnowComponentInstance {
         }
     }
 
-    pub fn update_text(&mut self, id: u64, text: impl Into<String>) {
-        self.state.insert(id, text.into());
+    pub fn set_text(&mut self, id: u64, text: impl Into<String>) {
+        let text = text.into();
+        self.component.set_text_by_id(id, text.clone());
+        self.state.insert(id, text);
     }
 
-    pub fn bind_state(&mut self) -> SnowNode {
-        let mut node = self.component.clone().into_node();
-        for (id, text) in &self.state {
-            node.set_text_by_id(*id, text.clone());
+    pub fn apply_update(&mut self, update: &SnowUpdate) {
+        self.component.apply_update(update);
+        match update {
+            SnowUpdate::SetText { id, .. } | SnowUpdate::SetButtonText { id, .. } if *id == 0 => {
+                Self::collect_state(&self.component, &mut self.state);
+            }
+            SnowUpdate::SetText { id, text } if self.component.find_text(*id).is_some() => {
+                self.state.insert(*id, text.clone());
+            }
+            SnowUpdate::SetButtonText { id, text } if self.component.find_button(*id).is_some() => {
+                self.state.insert(*id, text.clone());
+            }
+            _ => {}
         }
+    }
+
+    pub fn apply_message(&mut self, message: &SnowMessage) {
+        for update in message.to_updates() {
+            self.apply_update(&update);
+        }
+    }
+
+    pub fn update_text(&mut self, id: u64, text: impl Into<String>) {
+        self.set_text(id, text);
+    }
+
+    pub fn update_button_text(&mut self, id: u64, text: impl Into<String>) {
+        self.apply_update(&SnowUpdate::SetButtonText {
+            id,
+            text: text.into(),
+        });
+    }
+
+    pub fn bind_state_to_node(&self) -> SnowNode {
+        let mut node = self.component.clone();
+        node.bind_values(&self.state);
         node
     }
 
-    pub fn into_object(mut self) -> Object {
-        self.bind_state().into()
+    pub fn bind_state(&self) -> SnowNode {
+        self.bind_state_to_node()
     }
 
-    pub fn into_world(self) -> World {
-        World {
-            root: self.into_object(),
-            data: crate::data::Data::default(),
-        }
+    pub fn into_node(mut self) -> SnowNode {
+        self.component.bind_values(&self.state);
+        self.component
     }
-}
 
-impl SnowComponent {
     pub fn into_object(self) -> Object {
         self.into_node().into()
     }
 
-    pub fn text(id: u64, text: impl Into<String>) -> Self {
-        Self::Text {
-            id,
-            text: text.into(),
+    pub fn into_world(self) -> World {
+        self.into_node().into_world()
+    }
+}
+
+impl SnowNode {
+    fn bind_values(&mut self, state: &HashMap<u64, String>) {
+        match self {
+            Self::Text { id, text } | Self::Button { id, text } => {
+                if let Some(value) = state.get(id) {
+                    text.clone_from(value);
+                }
+            }
+            Self::Row { children } | Self::Column { children } | Self::Box { children, .. } => {
+                for child in children {
+                    child.bind_values(state);
+                }
+            }
+            Self::Widget(_) => {}
         }
     }
 
-    pub fn button(id: u64, text: impl Into<String>) -> Self {
-        Self::Button {
-            id,
-            text: text.into(),
-        }
+    pub fn into_object(self) -> Object {
+        self.into()
     }
 
-    pub fn row(children: Vec<SnowComponent>) -> Self {
-        Self::Row { children }
-    }
-
-    pub fn column(children: Vec<SnowComponent>) -> Self {
-        Self::Column { children }
+    pub fn into_node(self) -> Self {
+        self
     }
 
     pub fn box_(width: f64, height: f64, children: Vec<SnowComponent>) -> Self {
@@ -123,28 +133,6 @@ impl SnowComponent {
             width,
             height,
             children,
-        }
-    }
-
-    pub fn into_node(self) -> SnowNode {
-        match self {
-            SnowComponent::Text { text, id } => SnowNode::Text { text, id },
-            SnowComponent::Button { text, id } => SnowNode::Button { text, id },
-            SnowComponent::Row { children } => SnowNode::Row {
-                children: children.into_iter().map(SnowComponent::into_node).collect(),
-            },
-            SnowComponent::Column { children } => SnowNode::Column {
-                children: children.into_iter().map(SnowComponent::into_node).collect(),
-            },
-            SnowComponent::Box {
-                width,
-                height,
-                children,
-            } => SnowNode::Box {
-                width,
-                height,
-                children: children.into_iter().map(SnowComponent::into_node).collect(),
-            },
         }
     }
 

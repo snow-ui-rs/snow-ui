@@ -20,6 +20,10 @@ impl WidgetId {
         Self(Self::new().0, std::num::NonZeroU64::new(id))
     }
 
+    pub(crate) fn has_model_id(self) -> bool {
+        self.1.is_some()
+    }
+
     /// Address for SnowUpdate, preserving an explicit nonzero model ID.
     pub fn update_id(self) -> u64 {
         self.1.map_or(self.0, std::num::NonZeroU64::get)

@@ -4,6 +4,7 @@
 
 pub mod backend;
 pub mod data;
+mod dependency;
 pub mod elements;
 pub mod event_bus;
 pub mod handler;
@@ -38,7 +39,7 @@ pub use crate::elements::{
     Appearance, BodyType, Button, Element, Form, Girl, GirlActions, HairColor, IntervalTimer,
     SkinColor, SubmitHandler, Switch, Text, TextClock, TextInput,
 };
-pub use crate::event_bus::{EventBus, EventBusHandle, EventBusReceiver, event_bus};
+pub use crate::event_bus::{EventBus, EventBusHandle, EventBusReceiver, HandlerMutex, event_bus};
 pub use crate::handler::{
     HandlerRegistryEntry, has_registered_handlers, register_handlers_for_instance,
 };
@@ -219,14 +220,9 @@ macro_rules! register_handler {
         $crate::inventory::submit! {
             $crate::HandlerRegistryEntry {
                 element_type_id: || ::std::any::TypeId::of::<$elem_ty>(),
-                register_fn: |any_arc: &::std::sync::Arc<::std::sync::Mutex<dyn ::std::any::Any + Send + Sync>>| {
-                    let borrowed = any_arc.lock().unwrap();
-                    if borrowed.is::<$elem_ty>() {
-                        drop(borrowed);
-                        let ptr = ::std::sync::Arc::as_ptr(any_arc) as *const ::std::sync::Mutex<$elem_ty>;
-                        ::std::mem::forget(any_arc.clone());
-                        let concrete_arc = unsafe { ::std::sync::Arc::from_raw(ptr) };
-                        $crate::event_bus().register_handler::<$elem_ty, $msg_ty>(concrete_arc);
+                register_fn: |instance| {
+                    if let Ok(handler) = instance.downcast::<$crate::HandlerMutex<$elem_ty>>() {
+                        $crate::event_bus().register_handler::<$elem_ty, $msg_ty>(handler);
                     }
                 },
             }
@@ -253,12 +249,12 @@ macro_rules! actions {
 pub mod prelude {
     pub use super::{
         Appearance, Board, BodyType, Button, Card, ClickHandler, Data, DataTypeMismatch, Form,
-        Girl, GirlActions, HAlign, HairColor, HandlerRegistryEntry, InnerMovement, InnerTicker,
-        IntervalTimer, IntoObject, Message, MessageContext, MessageHandler, MessageReceiver,
-        Object, Row, ServerApi, SkinColor, State, Switch, Text, TextClock, TextInput,
-        UpdateContext, VAlign, VIEWPORT_HEIGHT, VIEWPORT_WIDTH, WidgetId, World, event_bus,
-        has_registered_handlers, register_click_handler, register_handlers_for_instance, run_async,
-        trigger_click_handler,
+        Girl, GirlActions, HAlign, HairColor, HandlerMutex, HandlerRegistryEntry, InnerMovement,
+        InnerTicker, IntervalTimer, IntoObject, Message, MessageContext, MessageHandler,
+        MessageReceiver, Object, Row, ServerApi, SkinColor, State, Switch, Text, TextClock,
+        TextInput, UpdateContext, VAlign, VIEWPORT_HEIGHT, VIEWPORT_WIDTH, WidgetId, World,
+        event_bus, has_registered_handlers, register_click_handler, register_handlers_for_instance,
+        run_async, trigger_click_handler,
     };
 
     pub use crate::time::Duration;

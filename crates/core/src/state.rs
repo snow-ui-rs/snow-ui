@@ -6,12 +6,14 @@ use crate::object::Object;
 #[derive(Debug)]
 pub struct State<T> {
     inner: std::sync::Arc<std::sync::Mutex<T>>,
+    signal: crate::dependency::Signal,
 }
 
 impl<T> Clone for State<T> {
     fn clone(&self) -> Self {
         Self {
             inner: self.inner.clone(),
+            signal: self.signal.clone(),
         }
     }
 }
@@ -21,6 +23,7 @@ impl<T> State<T> {
     pub fn new(value: T) -> Self {
         Self {
             inner: std::sync::Arc::new(std::sync::Mutex::new(value)),
+            signal: Default::default(),
         }
     }
 
@@ -29,13 +32,13 @@ impl<T> State<T> {
     where
         T: Clone,
     {
-        self.inner.lock().unwrap().clone()
+        self.borrow().clone()
     }
 
     /// Set the inner value.
     pub fn set(&self, value: T) {
         *self.inner.lock().unwrap() = value;
-        crate::request_render_refresh_for_active_window();
+        self.signal.notify();
     }
 
     /// Mutate the inner value via a closure.
@@ -44,16 +47,18 @@ impl<T> State<T> {
         F: FnOnce(&mut T),
     {
         f(&mut *self.inner.lock().unwrap());
-        crate::request_render_refresh_for_active_window();
+        self.signal.notify();
     }
 
     /// Borrow the inner value immutably (returns a guard).
     pub fn borrow(&self) -> std::sync::MutexGuard<'_, T> {
+        self.signal.read();
         self.inner.lock().unwrap()
     }
 
     /// Borrow the inner value mutably (returns a guard).
     pub fn borrow_mut(&self) -> std::sync::MutexGuard<'_, T> {
+        self.signal.read();
         self.inner.lock().unwrap()
     }
 }

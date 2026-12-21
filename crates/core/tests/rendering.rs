@@ -276,3 +276,127 @@ fn macros_accept_owned_and_borrowed_labels() {
         matches!(&items[3], Object::Element(snow_ui::Element::Button(button)) if button.text.as_ref() == "雪!")
     );
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn world_conversion_preserves_live_fields_branches_and_application_data() {
+    use snow_ui::{Element, SnowApp, SnowWorld};
+    let button = Button::new("save");
+    let id = button.id;
+    let restored = Object::from(snow_ui::SnowNode::from(Object::from(button)));
+    assert!(matches!(restored, Object::Element(Element::Button(b)) if b.id == id));
+    let mut switch = pages();
+    let world = World {
+        root: switch.clone().into(),
+        data: Data::default(),
+    };
+    let count = world.data.insert("count", 1usize);
+    let app = SnowApp::from_world(world);
+    let model: SnowWorld = app.world().clone();
+    let restored: World = model.into();
+    count.set(9);
+    assert_eq!(restored.data.get::<usize>("count").unwrap().get(), 9);
+    switch.switch_to(1);
+    let Object::Element(Element::TextInput(input)) = &switch.children[1] else {
+        unreachable!()
+    };
+    input.value.set("still live".into());
+    let Object::Element(Element::Switch(saved)) = restored.root else {
+        panic!("lost switch")
+    };
+    assert_eq!(saved.id, switch.id);
+    assert_eq!(saved.active_index(), 1);
+    assert_eq!(saved.children.len(), 2);
+    let Object::Element(Element::TextInput(saved_input)) = &saved.children[1] else {
+        panic!("lost input")
+    };
+    assert_eq!(saved_input.id, input.id);
+    assert_eq!(saved_input.value.get(), "still live");
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn mounting_a_view_keeps_existing_overrides_and_typed_updates_in_sync() {
+    use snow_ui::{SnowApp, SnowComponent, SnowNode, SnowUpdate, SnowView};
+    let mut view = SnowView::new(SnowComponent::button(1, "initial"));
+    view.set_text(1, "edited");
+    let mut app = SnowApp::from_view(view);
+    assert_eq!(app.instance().unwrap().state[&1], "edited");
+    app.update_view(&SnowUpdate::SetText {
+        id: 1,
+        text: "wrong type".into(),
+    });
+    assert_eq!(app.instance().unwrap().state[&1], "edited");
+    app.update_view(&SnowUpdate::SetButtonText {
+        id: 0,
+        text: "all".into(),
+    });
+    assert_eq!(app.instance().unwrap().state[&1], "all");
+    assert!(matches!(&app.world().root, SnowNode::Button {text, ..} if text == "all"));
+}
+
+async fn check_handler_progress() {
+    use futures::{
+        StreamExt,
+        channel::{mpsc, oneshot},
+    };
+    use std::sync::Arc;
+    struct Work(u8);
+    impl Message for Work {}
+    struct Other;
+    impl Message for Other {}
+    struct Worker {
+        events: mpsc::UnboundedSender<u8>,
+        gate: Option<oneshot::Receiver<()>>,
+    }
+    impl MessageHandler<Work> for Worker {
+        async fn handle(&mut self, msg: &Work, _: &mut MessageContext) {
+            if let Some(gate) = self.gate.take() {
+                self.events.unbounded_send(0).unwrap();
+                gate.await.unwrap();
+            }
+            self.events.unbounded_send(msg.0).unwrap();
+        }
+    }
+    impl MessageHandler<Other> for Worker {
+        async fn handle(&mut self, _: &Other, _: &mut MessageContext) {
+            self.events.unbounded_send(3).unwrap();
+        }
+    }
+
+    let bus = snow_ui::EventBus::new();
+    let (release, gate) = oneshot::channel();
+    let (events, mut rx) = mpsc::unbounded();
+    let slow = Arc::new(HandlerMutex::new(Worker {
+        events: events.clone(),
+        gate: Some(gate),
+    }));
+    bus.register_handler::<_, Work>(slow.clone());
+    bus.register_handler::<_, Other>(slow);
+    bus.send(Work(1));
+    assert_eq!(rx.next().await, Some(0));
+    bus.send(Work(2));
+    bus.register_handler::<_, Other>(Arc::new(HandlerMutex::new(Worker { events, gate: None })));
+    bus.send(Other);
+    assert_eq!(rx.next().await, Some(3));
+    release.send(()).unwrap();
+    for expected in [1, 2, 3] {
+        assert_eq!(rx.next().await, Some(expected));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn unrelated_handlers_make_progress_while_one_is_suspended() {
+    snow_ui::runtime::run(async {
+        tokio::time::timeout(std::time::Duration::from_secs(3), check_handler_progress())
+            .await
+            .unwrap();
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test]
+async fn unrelated_handlers_make_progress_while_one_is_suspended() {
+    check_handler_progress().await;
+}

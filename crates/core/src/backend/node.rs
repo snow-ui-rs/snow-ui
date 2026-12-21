@@ -2,6 +2,8 @@ use super::{SnowMessage, SnowUpdate};
 
 #[derive(Clone, Debug)]
 pub enum SnowNode {
+    /// Retain a DSL widget whenever a plain model node would lose behavior.
+    Widget(Box<crate::Object>),
     Text {
         text: String,
         id: u64,
@@ -57,6 +59,7 @@ impl SnowNode {
 
     pub fn find_button(&self, target_id: u64) -> Option<&SnowNode> {
         match self {
+            SnowNode::Widget(_) => None,
             SnowNode::Button { id, .. } if *id == target_id => Some(self),
             SnowNode::Button { .. } => None,
             SnowNode::Row { children }
@@ -70,6 +73,7 @@ impl SnowNode {
 
     pub fn find_text(&self, target_id: u64) -> Option<&SnowNode> {
         match self {
+            SnowNode::Widget(_) => None,
             SnowNode::Text { id, .. } if *id == target_id => Some(self),
             SnowNode::Text { .. } => None,
             SnowNode::Row { children }
@@ -83,6 +87,7 @@ impl SnowNode {
 
     pub fn find_button_mut(&mut self, target_id: u64) -> Option<&mut SnowNode> {
         match self {
+            SnowNode::Widget(_) => None,
             SnowNode::Button { id, .. } if *id == target_id => Some(self),
             SnowNode::Button { .. } => None,
             SnowNode::Row { children }
@@ -111,6 +116,7 @@ impl SnowNode {
 
     fn find_text_mut(&mut self, target_id: u64) -> Option<&mut SnowNode> {
         match self {
+            SnowNode::Widget(_) => None,
             SnowNode::Text { id, .. } if *id == target_id => Some(self),
             SnowNode::Text { .. } => None,
             SnowNode::Row { children }
@@ -148,10 +154,31 @@ impl SnowNode {
     }
 
     pub fn apply_update(&mut self, update: &SnowUpdate) {
-        match update {
-            SnowUpdate::SetText { id, text } | SnowUpdate::SetButtonText { id, text } => {
-                let _ = self.update_by_id(*id, text.clone());
+        match (self, update) {
+            (Self::Widget(object), _) => object.apply_update(update),
+            (
+                Self::Row { children } | Self::Column { children } | Self::Box { children, .. },
+                _,
+            ) => {
+                for child in children {
+                    child.apply_update(update);
+                }
             }
+            (
+                Self::Text { id, text },
+                SnowUpdate::SetText {
+                    id: target,
+                    text: value,
+                },
+            )
+            | (
+                Self::Button { id, text },
+                SnowUpdate::SetButtonText {
+                    id: target,
+                    text: value,
+                },
+            ) if *target == 0 || *id == *target => text.clone_from(value),
+            _ => {}
         }
     }
 
@@ -231,14 +258,21 @@ impl SnowNode {
     }
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct SnowWorld {
-    pub root: SnowNode,
+/// Compatibility spelling for a World containing a model tree.
+pub type SnowWorld = crate::World<SnowNode>;
+
+impl Default for SnowWorld {
+    fn default() -> Self {
+        Self::new(SnowNode::default())
+    }
 }
 
 impl SnowWorld {
     pub fn new(root: SnowNode) -> Self {
-        Self { root }
+        Self {
+            root,
+            data: Default::default(),
+        }
     }
 
     pub fn button_ids(&self) -> Vec<u64> {
@@ -249,6 +283,7 @@ impl SnowWorld {
 
     fn collect_button_ids(node: &SnowNode, ids: &mut Vec<u64>) {
         match node {
+            SnowNode::Widget(object) => object.collect_button_ids(ids),
             SnowNode::Button { id, .. } => {
                 ids.push(*id);
             }
@@ -275,5 +310,6 @@ impl SnowWorld {
 
     pub fn reconcile(&mut self, snapshot: &SnowWorld) {
         self.root = self.root.reconcile(&snapshot.root);
+        self.data = snapshot.data.clone();
     }
 }

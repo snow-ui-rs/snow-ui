@@ -222,9 +222,9 @@ fn gen_into_object(
                 #default_impl
                 impl ::snow_ui::IntoObject for #name {
                     fn into_object(self) -> ::snow_ui::Object {
-                        let rc = ::std::sync::Arc::new(::std::sync::Mutex::new(self));
+                        let rc = ::std::sync::Arc::new(::snow_ui::HandlerMutex::new(self));
+                        let value = rc.try_lock().expect("new handler");
                         #registrations
-                        let value = rc.lock().unwrap();
                         #(value.#timer_fields.start();)*
                         ::snow_ui::Object::from(::snow_ui::Element::Row(::snow_ui::Row {
                             children: vec![#(::snow_ui::Object::from(value.#visible_fields.clone())),*],
@@ -251,9 +251,9 @@ fn gen_into_object(
                 impl ::snow_ui::IntoObject for #name {
                     fn into_object(self) -> ::snow_ui::Object {
                         if ::snow_ui::has_registered_handlers::<#name>() {
-                            let rc = ::std::sync::Arc::new(::std::sync::Mutex::new(self));
+                            let rc = ::std::sync::Arc::new(::snow_ui::HandlerMutex::new(self));
+                            let value = rc.try_lock().expect("new handler");
                             ::snow_ui::register_handlers_for_instance(&rc);
-                            let value = rc.lock().unwrap();
                             #(value.#timer_fields.start();)*
                         } else {
                             let value = self;
@@ -315,14 +315,11 @@ fn gen_single_field_into_object(
     // everything else `.into()` suffices.
     let (value_from_ref, value_from_self) = if is_button {
         (
-            quote! { let e: ::snow_ui::Element = rc.lock().unwrap().#accessor.clone().into(); e.into() },
+            quote! { let e: ::snow_ui::Element = widget.into(); e.into() },
             quote! { let e: ::snow_ui::Element = self.#accessor.into(); e.into() },
         )
     } else {
-        (
-            quote! { rc.lock().unwrap().#accessor.clone().into() },
-            quote! { self.#accessor.into() },
-        )
+        (quote! { widget.into() }, quote! { self.#accessor.into() })
     };
 
     let button_click_registration = if is_button {
@@ -350,7 +347,8 @@ fn gen_single_field_into_object(
             impl ::snow_ui::IntoObject for #name {
                 fn into_object(self) -> ::snow_ui::Object {
                     if ::snow_ui::has_registered_handlers::<#name>() {
-                        let rc = ::std::sync::Arc::new(::std::sync::Mutex::new(self));
+                        let rc = ::std::sync::Arc::new(::snow_ui::HandlerMutex::new(self));
+                        let widget = rc.try_lock().expect("new handler").#accessor.clone();
                         ::snow_ui::register_handlers_for_instance(&rc);
                         #value_from_ref
                     } else {
@@ -366,11 +364,12 @@ fn gen_single_field_into_object(
             #default_impl
             impl ::snow_ui::IntoObject for #name {
                 fn into_object(self) -> ::snow_ui::Object {
-                    let rc = ::std::sync::Arc::new(::std::sync::Mutex::new(self));
+                    let rc = ::std::sync::Arc::new(::snow_ui::HandlerMutex::new(self));
+                    let widget = rc.try_lock().expect("new handler").#accessor.clone();
                     #(
                         ::snow_ui::event_bus().register_handler::<#name, #regs>(rc.clone());
                     )*
-                    #button_click_registration
+                    #value_from_ref
                 }
             }
         }
