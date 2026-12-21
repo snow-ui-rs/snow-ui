@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -46,50 +47,79 @@ impl Render<Web> for Dom {
     }
 }
 
+// The browser launcher owns a single document root. Queued work only
+// holds weak references so replacing that root retires its listeners.
+struct Mount {
+    app: crate::AppContext,
+    _data: crate::Data,
+    region: RefCell<Region<Web>>,
+    pending: Cell<bool>,
+    clock: RefCell<Option<crate::runtime::Interval>>,
+}
+
 thread_local! {
-    static REFRESH_PENDING: Cell<bool> = const { Cell::new(false) };
-    static DATA: RefCell<Option<crate::Data>> = const { RefCell::new(None) };
-    static MOUNT: RefCell<Region<Web>> = RefCell::new(Region::default());
-    static CLOCK: RefCell<Option<crate::runtime::Interval>> = const { RefCell::new(None) };
+    static MOUNT: RefCell<Option<Rc<Mount>>> = const { RefCell::new(None) };
 }
 
 pub fn launch_world(world: World) {
     let mut region = Region::default();
     render_world(&world, &mut region);
-    DATA.set(Some(world.data));
-    MOUNT.set(region);
-    sync_clock();
+    let mount = Rc::new(Mount {
+        app: crate::AppContext::current(),
+        _data: world.data,
+        region: RefCell::new(region),
+        pending: Cell::new(false),
+        clock: RefCell::new(None),
+    });
+    mount.sync_clock();
+    drop(MOUNT.replace(Some(mount)));
 }
 
-fn sync_clock() {
-    let active = MOUNT.with_borrow(Region::has_clocks);
-    CLOCK.with_borrow_mut(|clock| {
-        if active {
+impl Mount {
+    fn sync_clock(self: &Rc<Self>) {
+        let mut clock = self.clock.borrow_mut();
+        if self.region.borrow().has_clocks() {
             clock.get_or_insert_with(|| {
-                crate::runtime::interval(std::time::Duration::from_secs(1), || {
-                    MOUNT.with_borrow_mut(|region| region.tick(&mut Dom));
+                let weak = Rc::downgrade(self);
+                crate::runtime::interval(std::time::Duration::from_secs(1), move || {
+                    if let Some(mount) = weak.upgrade() {
+                        mount.region.borrow_mut().tick(&mut Dom);
+                    }
                 })
             });
         } else {
             *clock = None;
         }
-    });
+    }
 }
 
 pub(crate) fn request_render_refresh() {
-    if !REFRESH_PENDING.replace(true) {
-        crate::runtime::run(async {
-            REFRESH_PENDING.set(false);
-            MOUNT.with_borrow_mut(|region| region.refresh(&mut Dom));
-            sync_clock();
-        });
+    let Some(mount) = MOUNT.with_borrow(Clone::clone) else {
+        return;
+    };
+    if !std::sync::Arc::ptr_eq(&mount.app.0, &crate::AppContext::current().0)
+        || mount.pending.replace(true)
+    {
+        return;
     }
+    let weak = Rc::downgrade(&mount);
+    crate::runtime::run(async move {
+        if let Some(mount) = weak.upgrade() {
+            mount.pending.set(false);
+            mount.region.borrow_mut().refresh(&mut Dom);
+            mount.sync_clock();
+        }
+    });
 }
 
 // Finish the browser callback before a refresh can unmount its listener.
 fn click(id: crate::WidgetId) {
-    crate::trigger_click_handler(id);
-    request_render_refresh();
+    if let Some(mount) = MOUNT.with_borrow(Clone::clone) {
+        mount.app.enter(|| {
+            crate::trigger_click_handler(id);
+            request_render_refresh();
+        });
+    }
 }
 
 struct Listener {
@@ -323,8 +353,11 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
                 .expect("Snow UI input should be an HtmlInputElement");
             html_input.set_value(region.bind_input(html_input.clone(), &input.value));
             let input_callback = Closure::<dyn FnMut(Event)>::new(move |_| {
-                MOUNT.with_borrow_mut(|region| {
-                    region.find(&mut |part| {
+                let Some(mount) = MOUNT.with_borrow(Clone::clone) else {
+                    return;
+                };
+                mount.app.enter(|| {
+                    mount.region.borrow_mut().find(&mut |part| {
                         let binding = part
                             .inputs
                             .iter_mut()

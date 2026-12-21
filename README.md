@@ -39,6 +39,33 @@ Windows, macOS, Linux, Android, iOS, Web
 
 On Web, Snow UI currently renders to the browser's DOM rather than drawing its own UI. The `wasm32` renderer creates standard HTML elements and updates them as state changes. This is intentional: expected user interactions such as text input and editing, text selection, scrolling, and accessibility rely on the browser's DOM semantics and native controls. Recreating them in a custom drawing backend would mean rebuilding behavior users already expect from the browser. Desktop and mobile native targets continue to use Masonry.
 
+## Application contexts
+
+Use `AppContext::new()` to isolate event subscriptions, click handlers and
+window refreshes. Cloning a context shares the same application. The free
+functions use a shared default context outside an explicit scope.
+
+```rust
+use snow_ui::prelude::*;
+
+let app = AppContext::new();
+let button = Button::new("Save");
+app.launch(move || {
+    register_click_handler(button.id, || println!("Saved"));
+    World { root: button.into(), ..World::default() }
+});
+```
+
+Framework callbacks and timers inherit the context. For your own threads,
+use `app.enter(|| ...)` around synchronous work such as switching branches.
+For tasks on another executor, use `app.scope(future).await`. A handle from
+`app.event_bus()` keeps its original application when moved across threads.
+Use `.clone()` when sharing an `EventBusHandle` because it no longer implements
+`Copy`.
+
+The desktop launcher still opens one window per event loop. The Web launcher
+mounts one document root and replaces it on the next launch.
+
 ## Widget identity and rendering
 
 - Construct a new widget for an independent control. Cloning a widget preserves its

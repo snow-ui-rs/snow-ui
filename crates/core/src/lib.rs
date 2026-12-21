@@ -1,8 +1,11 @@
+#![forbid(unsafe_code)]
 // Central facade for the `snow-ui` core crate.
 //
 // All implementation details are now split into separate modules for maintainability.
 
 pub mod backend;
+mod context;
+pub use context::AppContext;
 pub mod data;
 mod dependency;
 pub mod elements;
@@ -61,37 +64,27 @@ struct RenderRefresh;
 #[derive(Debug)]
 struct ClockRefresh;
 
-#[cfg(not(target_arch = "wasm32"))]
-static EVENT_LOOP_PROXY: std::sync::OnceLock<masonry_winit::app::EventLoopProxy> =
-    std::sync::OnceLock::new();
-#[cfg(not(target_arch = "wasm32"))]
-static ACTIVE_WINDOW_ID: std::sync::OnceLock<masonry_winit::app::WindowId> =
-    std::sync::OnceLock::new();
-
-#[cfg(not(target_arch = "wasm32"))]
-static REFRESH_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 pub(crate) fn request_render_refresh_for_active_window() {
     #[cfg(target_arch = "wasm32")]
     crate::web::request_render_refresh();
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use std::sync::atomic::Ordering;
-        let (Some(proxy), Some(window_id)) = (EVENT_LOOP_PROXY.get(), ACTIVE_WINDOW_ID.get())
-        else {
-            return;
-        };
-        if REFRESH_PENDING.swap(true, Ordering::AcqRel) {
+        let app = AppContext::current();
+        let mut slot = app.0.window.lock().unwrap();
+        let Some(window) = slot.as_mut() else { return };
+        if window.pending {
             return;
         }
-        if proxy
+        window.pending = true;
+        if window
+            .proxy
             .send_event(masonry_winit::app::MasonryUserEvent::AsyncAction(
-                *window_id,
+                window.id,
                 Box::new(RenderRefresh),
             ))
             .is_err()
         {
-            REFRESH_PENDING.store(false, Ordering::Release);
+            window.pending = false;
             tracing::debug!("render refresh skipped after event loop closed");
         }
     }
@@ -99,12 +92,13 @@ pub(crate) fn request_render_refresh_for_active_window() {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn request_clock_refresh_for_active_window() {
-    let (Some(proxy), Some(window_id)) = (EVENT_LOOP_PROXY.get(), ACTIVE_WINDOW_ID.get()) else {
-        return;
-    };
-    if proxy
+    let app = AppContext::current();
+    let slot = app.0.window.lock().unwrap();
+    let Some(window) = slot.as_ref() else { return };
+    if window
+        .proxy
         .send_event(masonry_winit::app::MasonryUserEvent::AsyncAction(
-            *window_id,
+            window.id,
             Box::new(ClockRefresh),
         ))
         .is_err()
@@ -139,29 +133,23 @@ pub use inventory;
 type ClickHandlerList =
     std::collections::HashMap<WidgetId, std::sync::Arc<dyn Fn() + Send + Sync + 'static>>;
 
-static CLICK_HANDLERS: std::sync::OnceLock<std::sync::Mutex<ClickHandlerList>> =
-    std::sync::OnceLock::new();
-
-fn get_click_handlers() -> &'static std::sync::Mutex<ClickHandlerList> {
-    CLICK_HANDLERS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-}
-
 pub fn register_click_handler<F>(id: WidgetId, handler: F)
 where
     F: Fn() + Send + Sync + 'static,
 {
     let callback: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(handler);
     let weak = std::sync::Arc::downgrade(&callback);
-    let previous = get_click_handlers()
+    let app = AppContext::current();
+    let previous = app
+        .0
+        .clicks
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(id, callback);
     drop(previous);
     launch_scope::on_exit(move || {
         if let Some(callback) = weak.upgrade() {
-            let mut handlers = get_click_handlers()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut handlers = app.0.clicks.lock().unwrap_or_else(|e| e.into_inner());
             if handlers
                 .get(&id)
                 .is_some_and(|current| std::sync::Arc::ptr_eq(current, &callback))
@@ -188,7 +176,9 @@ pub fn register_button_handler<T: ClickHandler + Send + 'static>(id: WidgetId, h
 
 /// Dispatch the click callback associated with exactly one control identity.
 pub fn trigger_click_handler(id: WidgetId) {
-    let handler = get_click_handlers()
+    let handler = AppContext::current()
+        .0
+        .clicks
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(&id)
@@ -248,13 +238,13 @@ macro_rules! actions {
 
 pub mod prelude {
     pub use super::{
-        Appearance, Board, BodyType, Button, Card, ClickHandler, Data, DataTypeMismatch, Form,
-        Girl, GirlActions, HAlign, HairColor, HandlerMutex, HandlerRegistryEntry, InnerMovement,
-        InnerTicker, IntervalTimer, IntoObject, Message, MessageContext, MessageHandler,
-        MessageReceiver, Object, Row, ServerApi, SkinColor, State, Switch, Text, TextClock,
-        TextInput, UpdateContext, VAlign, VIEWPORT_HEIGHT, VIEWPORT_WIDTH, WidgetId, World,
-        event_bus, has_registered_handlers, register_click_handler, register_handlers_for_instance,
-        run_async, trigger_click_handler,
+        AppContext, Appearance, Board, BodyType, Button, Card, ClickHandler, Data,
+        DataTypeMismatch, Form, Girl, GirlActions, HAlign, HairColor, HandlerMutex,
+        HandlerRegistryEntry, InnerMovement, InnerTicker, IntervalTimer, IntoObject, Message,
+        MessageContext, MessageHandler, MessageReceiver, Object, Row, ServerApi, SkinColor, State,
+        Switch, Text, TextClock, TextInput, UpdateContext, VAlign, VIEWPORT_HEIGHT, VIEWPORT_WIDTH,
+        WidgetId, World, event_bus, has_registered_handlers, register_click_handler,
+        register_handlers_for_instance, run_async, trigger_click_handler,
     };
 
     pub use crate::time::Duration;
@@ -347,7 +337,9 @@ fn run_masonry_window(world: World) {
         ) {
             let renderer = ctx.render_root(window_id);
             if action.is::<RenderRefresh>() {
-                REFRESH_PENDING.store(false, std::sync::atomic::Ordering::Release);
+                if let Some(window) = AppContext::current().0.window.lock().unwrap().as_mut() {
+                    window.pending = false;
+                }
                 self.region.refresh(renderer);
                 self.sync_clock();
             } else if action.is::<ClockRefresh>() {
@@ -359,8 +351,23 @@ fn run_masonry_window(world: World) {
     let mut region = Region::default();
     let main_widget = world.root.mount_native(&mut region).erased();
     let event_loop = EventLoop::with_user_event().build().unwrap();
-    let _ = EVENT_LOOP_PROXY.set(event_loop.create_proxy());
-    let _ = ACTIVE_WINDOW_ID.set(WindowId::next());
+    let window_id = WindowId::next();
+    struct Attached {
+        app: AppContext,
+    }
+    impl Drop for Attached {
+        fn drop(&mut self) {
+            self.app.0.window.lock().unwrap().take();
+        }
+    }
+    let attached = Attached {
+        app: AppContext::current(),
+    };
+    *attached.app.0.window.lock().unwrap() = Some(context::WindowTarget {
+        proxy: event_loop.create_proxy(),
+        id: window_id,
+        pending: false,
+    });
     let window_size = LogicalSize::new(500.0, 300.0);
     let window_attributes = Window::default_attributes()
         .with_title("Snow UI")
@@ -368,7 +375,7 @@ fn run_masonry_window(world: World) {
         .with_min_inner_size(window_size);
 
     let mut driver = LaunchDriver {
-        window_id: *ACTIVE_WINDOW_ID.get().unwrap(),
+        window_id,
         region,
         clock: None,
     };

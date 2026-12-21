@@ -14,7 +14,13 @@ pub(crate) enum Target {
 }
 
 pub(crate) type Dirty = Arc<Mutex<BTreeSet<Target>>>;
-type Readers = Mutex<HashMap<u64, (Weak<Mutex<BTreeSet<Target>>>, Target)>>;
+#[derive(Debug)]
+struct Reader {
+    queue: Weak<Mutex<BTreeSet<Target>>>,
+    target: Target,
+    app: Weak<crate::context::Services>,
+}
+type Readers = Mutex<HashMap<u64, Reader>>;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Signal(Arc<Readers>);
@@ -36,7 +42,14 @@ impl Signal {
             if let Some(sub) = current {
                 let mut readers = self.0.lock().unwrap();
                 if readers
-                    .insert(sub.id, (Arc::downgrade(&sub.dirty), sub.target))
+                    .insert(
+                        sub.id,
+                        Reader {
+                            queue: Arc::downgrade(&sub.dirty),
+                            target: sub.target,
+                            app: Arc::downgrade(&crate::AppContext::current().0),
+                        },
+                    )
                     .is_none()
                 {
                     sub.sources.push(Arc::downgrade(&self.0));
@@ -46,12 +59,25 @@ impl Signal {
     }
 
     pub fn notify(&self) {
-        for (queue, target) in self.0.lock().unwrap().values() {
-            if let Some(queue) = queue.upgrade() {
-                queue.lock().unwrap().insert(*target);
+        // A state may be written by a thread outside the mounting application.
+        let current = crate::AppContext::current();
+        let mut apps: Vec<crate::AppContext> = Vec::new();
+        for reader in self.0.lock().unwrap().values() {
+            if let Some(queue) = reader.queue.upgrade() {
+                queue.lock().unwrap().insert(reader.target);
+                if let Some(app) = reader.app.upgrade() {
+                    if !Arc::ptr_eq(&current.0, &app)
+                        && !apps.iter().any(|other| Arc::ptr_eq(&other.0, &app))
+                    {
+                        apps.push(crate::AppContext(app));
+                    }
+                }
             }
         }
         crate::request_render_refresh_for_active_window();
+        for app in apps {
+            app.enter(crate::request_render_refresh_for_active_window);
+        }
     }
 }
 

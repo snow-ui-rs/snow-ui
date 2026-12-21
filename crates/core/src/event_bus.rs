@@ -184,38 +184,34 @@ where
     }
 }
 
-static EVENT_BUS: std::sync::OnceLock<EventBus> = std::sync::OnceLock::new();
-
-fn get_event_bus() -> &'static EventBus {
-    EVENT_BUS.get_or_init(EventBus::new)
+/// A handle bound to the application in which it was obtained.
+#[derive(Clone)]
+pub struct EventBusHandle {
+    pub(crate) app: crate::AppContext,
 }
-
-/// A small `EventBus` handle that proxies into a global `EventBus` instance.
-#[derive(Clone, Copy)]
-pub struct EventBusHandle;
 
 impl EventBusHandle {
     pub fn send<T: Message + Send + Sync>(&self, msg: T) {
-        get_event_bus().send(msg);
+        self.app.enter(|| self.app.0.bus.send(msg));
     }
 
     pub fn subscribe<T: Message + Send + Sync>(&self) -> EventBusReceiver<T> {
-        get_event_bus().subscribe::<T>()
+        self.app.0.bus.subscribe::<T>()
     }
 
-    /// Register a handler instance for messages of type `T` with the global event bus.
+    /// Register a handler instance for messages of type `T` with the application event bus.
     /// The handler should be wrapped in `Arc<HandlerMutex<_>>` since the bus stores an `Arc`.
     pub fn register_handler<H, T>(&self, h: std::sync::Arc<HandlerMutex<H>>)
     where
         H: MessageHandler<T> + 'static + Send + Sync,
         T: Message + 'static + Send + Sync,
     {
-        get_event_bus().register_handler::<H, T>(h)
+        self.app.0.bus.register_handler::<H, T>(h)
     }
 }
 
 pub fn event_bus() -> EventBusHandle {
-    EventBusHandle {}
+    crate::AppContext::current().event_bus()
 }
 
 #[cfg(test)]

@@ -91,7 +91,7 @@ async fn switching_preserves_sibling_focus_and_releases_detached_listeners() {
     let saved = first.value.clone();
     let toggle = Button::new("toggle");
     let control = std::sync::Mutex::new(switch.clone());
-    snow_ui::launch(|| {
+    AppContext::new().launch(|| {
         register_click_handler(toggle.id, move || {
             let mut switch = control.lock().unwrap();
             let next = 1 - switch.active_index();
@@ -192,7 +192,7 @@ async fn direct_writes_update_bound_text_without_replacing_unchanged_nodes() {
     root.set_id("snow-root");
     document.body().unwrap().append_child(&root).unwrap();
     let state = State::new(1);
-    snow_ui::launch(|| World {
+    AppContext::new().launch(|| World {
         root: Text::from_state(&state).into(),
         ..default()
     });
@@ -399,4 +399,28 @@ fn unrelated_handlers_make_progress_while_one_is_suspended() {
 #[wasm_bindgen_test]
 async fn unrelated_handlers_make_progress_while_one_is_suspended() {
     check_handler_progress().await;
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn contexts_isolate_messages_and_identical_click_ids() {
+    use futures::FutureExt;
+    struct Ping;
+    impl Message for Ping {}
+    let first = AppContext::new();
+    let second = AppContext::new();
+    let id = WidgetId::new();
+    for app in [&first, &second] {
+        app.enter(|| register_click_handler(id, || event_bus().send(Ping)));
+    }
+    let mut a = first.event_bus().subscribe::<Ping>();
+    let mut b = second.event_bus().subscribe::<Ping>();
+    first.enter(|| {
+        second.enter(|| trigger_click_handler(id));
+        assert!(a.recv().now_or_never().is_none());
+        assert_eq!(b.recv().now_or_never(), Some(Ok(())));
+        trigger_click_handler(id);
+    });
+    assert_eq!(a.recv().now_or_never(), Some(Ok(())));
+    assert!(b.recv().now_or_never().is_none());
 }

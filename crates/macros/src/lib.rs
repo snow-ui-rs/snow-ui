@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Snow UI procedural macros.
 //!
 //! This crate is the proc-macro companion of `snow-ui`. All heavy lifting is

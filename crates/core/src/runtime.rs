@@ -17,7 +17,8 @@ pub fn run<F>(future: F)
 where
     F: std::future::Future<Output = ()> + 'static,
 {
-    wasm_bindgen_futures::spawn_local(future);
+    let app = crate::AppContext::current();
+    wasm_bindgen_futures::spawn_local(async move { app.scope(future).await });
 }
 
 /// Move the factory to a shared worker before constructing the future.
@@ -42,14 +43,22 @@ where
                     if task.catch_unwind().await.is_err() {
                         tracing::error!("UI callback panicked");
                     }
-                    crate::request_render_refresh_for_active_window();
                 }));
             })
             .expect("failed to start callback worker");
         sender
     });
+    let app = crate::AppContext::current();
     if sender
-        .unbounded_send(Box::new(move || Box::pin(start())))
+        .unbounded_send(Box::new(move || {
+            Box::pin(async move {
+                app.scope(async move {
+                    start().await;
+                    crate::request_render_refresh_for_active_window();
+                })
+                .await
+            })
+        }))
         .is_err()
     {
         tracing::error!("callback worker disconnected");
@@ -77,6 +86,7 @@ pub struct Interval {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn interval<F: Fn() + Send + 'static>(duration: std::time::Duration, callback: F) -> Interval {
+    let app = crate::AppContext::current();
     let (cancel, receiver) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("snow-ui-interval-timer".to_string())
@@ -84,7 +94,7 @@ pub fn interval<F: Fn() + Send + 'static>(duration: std::time::Duration, callbac
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
                 receiver.recv_timeout(duration)
             {
-                callback();
+                app.enter(&callback);
             }
         })
         .expect("failed to start Snow UI interval timer");
@@ -94,8 +104,11 @@ pub fn interval<F: Fn() + Send + 'static>(duration: std::time::Duration, callbac
 #[cfg(target_arch = "wasm32")]
 pub fn interval<F: Fn() + 'static>(duration: std::time::Duration, callback: F) -> Interval {
     // Keep the JS timer on the browser thread, leaving the widget handle Send + Sync.
+    let app = crate::AppContext::current();
     let (cancel, receiver) = futures::channel::oneshot::channel();
-    let timer = gloo_timers::callback::Interval::new(duration.as_millis() as u32, callback);
+    let timer = gloo_timers::callback::Interval::new(duration.as_millis() as u32, move || {
+        app.enter(&callback)
+    });
     run(async move {
         let _ = receiver.await;
         drop(timer);
