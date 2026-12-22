@@ -224,6 +224,17 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
     match element {
         SnowElement::Board(board) => {
             let node = render_group(document, "div", &board.children, false, region);
+            let mut style = node.get_attribute("style").unwrap_or_default();
+            for (axis, size) in [("width", board.width), ("height", board.height)] {
+                if let crate::Size::Pixels(px) = size
+                    && px.is_finite()
+                    && px >= 0.0
+                {
+                    style.push_str(&format!("{axis}:{px}px;"));
+                }
+            }
+            node.set_attribute("style", &style)
+                .expect("failed to size board");
             set_widget_id(&node, board.id);
             node
         }

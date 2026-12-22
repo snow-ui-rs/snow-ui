@@ -43,6 +43,8 @@ impl Default for WidgetId {
 
 #[derive(Debug, Clone, Copy)]
 pub enum Size {
+    Content,
+    Pixels(f64),
     ViewportWidth,
     ViewportHeight,
 }

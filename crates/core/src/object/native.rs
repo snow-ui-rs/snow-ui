@@ -68,6 +68,8 @@ impl Object {
                 for child in &board.children {
                     column = add_masonry_child(column, child, child.mount_native(region));
                 }
+                return NewWidget::new(column)
+                    .with_props(crate::Size::dimensions(board.width, board.height));
             }
             Element::Card(card) => {
                 for child in &card.children {
@@ -255,6 +257,8 @@ impl Object {
                     let widget = child.into_masonry_widget_with_clock_tags(tags, next_tag);
                     column = add_masonry_child(column, child, widget);
                 }
+                return NewWidget::new(column)
+                    .with_props(crate::Size::dimensions(board.width, board.height));
             }
             Object::Element(Element::Card(card)) => {
                 for child in &card.children {

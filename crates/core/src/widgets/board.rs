@@ -17,6 +17,25 @@ pub struct Board {
     pub children: Vec<Object>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl Size {
+    pub(crate) fn dimensions(width: Self, height: Self) -> masonry::properties::Dimensions {
+        use masonry::{layout::Length, properties::Dimensions};
+        let mut dims = Dimensions::AUTO;
+        if let Self::Pixels(w) = width
+            && let Some(px) = Length::try_px(w)
+        {
+            dims = dims.with_width(px);
+        }
+        if let Self::Pixels(h) = height
+            && let Some(px) = Length::try_px(h)
+        {
+            dims = dims.with_height(px);
+        }
+        dims
+    }
+}
+
 impl Board {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn into_masonry_widget(&self) -> NewWidget<Flex> {
@@ -24,7 +43,7 @@ impl Board {
         for child in &self.children {
             column = crate::object::add_masonry_child(column, child, child.into_masonry_widget());
         }
-        NewWidget::new(column)
+        NewWidget::new(column).with_props(Size::dimensions(self.width, self.height))
     }
 }
 

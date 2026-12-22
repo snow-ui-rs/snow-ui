@@ -32,8 +32,8 @@ impl MasonryAdapter {
     }
 
     pub fn set_text(&mut self, id: u64, text: impl Into<String>) {
-        self.state.set(id, text);
-        self.world.root.set_button_text(id, self.state.get(id, ""));
+        self.world.root.set_text_by_id(id, text);
+        self.sync_state_from_world();
     }
 
     pub fn sync_state_from_world(&mut self) {
@@ -48,7 +48,7 @@ impl MasonryAdapter {
 
     pub fn build_world(&self, world: &SnowWorld) -> NewWidget<Flex> {
         let mut routes = Vec::new();
-        let root = NewWidget::new(self.build_node(&world.root, &mut routes));
+        let root = self.build_node(&world.root, &mut routes);
         *self.routes.lock().unwrap() = routes;
         root
     }
@@ -75,11 +75,8 @@ impl MasonryAdapter {
         world: &SnowWorld,
         message: &SnowMessage,
     ) -> NewWidget<Flex> {
-        let previous = self.world.clone();
         self.world.reconcile(world);
         self.handle_message(message);
-        let changed = self.world.root.reconcile(&previous.root);
-        self.world.root = changed;
         self.render()
     }
 
@@ -98,48 +95,41 @@ impl MasonryAdapter {
         widget
     }
 
-    fn build_node(&self, node: &SnowNode, routes: &mut Vec<(WidgetId, u64)>) -> Flex {
+    fn build_node(&self, node: &SnowNode, routes: &mut Vec<(WidgetId, u64)>) -> NewWidget<Flex> {
         match node {
-            SnowNode::Widget(object) => {
-                Flex::column().with_fixed(Self::mount_object(object, routes))
-            }
+            SnowNode::Widget(object) => Self::mount_object(object, routes),
             SnowNode::Text { text, id } => {
                 let display = self.state.get(*id, text);
-                let mut column = Flex::column();
-                column = column.with_fixed(NewWidget::new(Label::new(display.as_str())));
-                column
+                NewWidget::new(
+                    Flex::column().with_fixed(NewWidget::new(Label::new(display.as_str()))),
+                )
             }
             SnowNode::Button { text, id } => {
                 let display = self.state.get(*id, text);
-                let mut column = Flex::column();
                 let button = NewWidget::new(Button::with_text(display.as_str()));
                 routes.push((button.id(), *id));
-                column = column.with_fixed(button);
-                column
+                NewWidget::new(Flex::column().with_fixed(button))
             }
-            SnowNode::Row { children } => {
-                let mut row = Flex::row();
+            SnowNode::Row { children }
+            | SnowNode::Column { children }
+            | SnowNode::Box { children, .. } => {
+                let mut group = if matches!(node, SnowNode::Row { .. }) {
+                    Flex::row()
+                } else {
+                    Flex::column()
+                };
                 for child in children {
-                    let child_widget = NewWidget::new(self.build_node(child, routes));
-                    row = row.with_fixed(child_widget);
+                    group = group.with_fixed(self.build_node(child, routes));
                 }
-                row
-            }
-            SnowNode::Column { children } => {
-                let mut column = Flex::column();
-                for child in children {
-                    let child_widget = NewWidget::new(self.build_node(child, routes));
-                    column = column.with_fixed(child_widget);
+                let widget = NewWidget::new(group);
+                if let SnowNode::Box { width, height, .. } = node {
+                    widget.with_props(crate::Size::dimensions(
+                        crate::Size::Pixels(*width),
+                        crate::Size::Pixels(*height),
+                    ))
+                } else {
+                    widget
                 }
-                column
-            }
-            SnowNode::Box { children, .. } => {
-                let mut box_widget = Flex::column();
-                for child in children {
-                    let child_widget = NewWidget::new(self.build_node(child, routes));
-                    box_widget = box_widget.with_fixed(child_widget);
-                }
-                box_widget
             }
         }
     }

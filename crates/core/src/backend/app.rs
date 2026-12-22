@@ -72,26 +72,43 @@ impl SnowRuntime {
 }
 
 pub struct SnowApp {
-    runtime: SnowRuntime,
-    instance: Option<SnowComponentInstance>,
+    source: Source,
+}
+
+enum Source {
+    World(SnowWorld),
+    // The bound world is a read-only projection, invalidated before any edit.
+    View {
+        instance: SnowComponentInstance,
+        data: crate::Data,
+        bound: std::sync::OnceLock<SnowWorld>,
+    },
 }
 
 impl SnowApp {
     pub fn new(world: SnowWorld) -> Self {
-        let mut runtime = SnowRuntime::new();
-        runtime.mount(world);
         Self {
-            runtime,
-            instance: None,
+            source: Source::World(world),
         }
     }
 
     pub fn instance(&self) -> Option<&SnowComponentInstance> {
-        self.instance.as_ref()
+        match &self.source {
+            Source::View { instance, .. } => Some(instance),
+            Source::World(_) => None,
+        }
     }
 
     pub fn instance_mut(&mut self) -> Option<&mut SnowComponentInstance> {
-        self.instance.as_mut()
+        match &mut self.source {
+            Source::View {
+                instance, bound, ..
+            } => {
+                bound.take();
+                Some(instance)
+            }
+            Source::World(_) => None,
+        }
     }
 
     pub fn from_root(root: SnowNode) -> Self {
@@ -115,9 +132,13 @@ impl SnowApp {
     }
 
     pub fn from_view(view: SnowView) -> Self {
-        let mut app = Self::with_root(view.bind_state());
-        app.instance = Some(view);
-        app
+        Self {
+            source: Source::View {
+                instance: view,
+                data: Default::default(),
+                bound: Default::default(),
+            },
+        }
     }
 
     pub fn with_root(root: SnowNode) -> Self {
@@ -133,34 +154,39 @@ impl SnowApp {
     }
 
     pub fn mount(&mut self, world: SnowWorld) {
-        self.runtime.mount(world);
-        self.instance = None;
+        self.source = Source::World(world);
     }
 
     pub fn mount_component(&mut self, component: SnowComponent) {
-        self.runtime.mount_component(component.clone());
-        self.instance = Some(SnowComponentInstance::new(component));
+        *self = Self::from_component(component);
     }
 
     pub fn mount_library_world(&mut self, world: World) {
-        self.runtime.mount(world.into());
-        self.instance = None;
+        self.mount(world.into());
     }
 
     pub fn set_root(&mut self, root: SnowNode) {
-        self.runtime.set_root(root);
-        self.instance = None;
+        self.mount(SnowWorld::new(root));
     }
 
     pub fn world(&self) -> &SnowWorld {
-        self.runtime.world()
+        match &self.source {
+            Source::World(world) => world,
+            Source::View {
+                instance,
+                data,
+                bound,
+            } => bound.get_or_init(|| SnowWorld {
+                root: instance.bind_state(),
+                data: data.clone(),
+            }),
+        }
     }
 
     pub fn update(&mut self, message: &SnowMessage) {
-        if let Some(instance) = &mut self.instance {
-            instance.apply_message(message);
+        for update in message.to_updates() {
+            self.update_view(&update);
         }
-        self.runtime.dispatch(message);
     }
 
     pub fn dispatch_action(&mut self, action: &SnowAction) {
@@ -168,10 +194,15 @@ impl SnowApp {
     }
 
     pub fn update_view(&mut self, update: &SnowUpdate) {
-        if let Some(instance) = &mut self.instance {
-            instance.apply_update(update);
+        match &mut self.source {
+            Source::World(world) => world.apply_update(update),
+            Source::View {
+                instance, bound, ..
+            } => {
+                bound.take();
+                instance.apply_update(update);
+            }
         }
-        self.runtime.apply_update(update);
     }
 
     pub fn handle_event(&mut self, message: &SnowMessage) {
@@ -180,12 +211,12 @@ impl SnowApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn render(&mut self) -> masonry::core::NewWidget<masonry::widgets::Flex> {
-        self.runtime.render()
+        masonry_backend::MasonryAdapter::new().build_world(self.world())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn render_library_world(&mut self) -> masonry::core::NewWidget<masonry::widgets::Flex> {
-        let world: World = self.runtime.world().clone().into();
+        let world: World = self.world().clone().into();
         world.into_masonry_widget()
     }
 

@@ -20,21 +20,21 @@ impl From<SnowNode> for Object {
                 children: children.into_iter().map(Object::from).collect(),
                 ..Row::default()
             }),
-            SnowNode::Column { children } => Object::from(Row {
+            SnowNode::Column { children } => Object::from(Board {
+                width: crate::Size::Content,
+                height: crate::Size::Content,
                 children: children.into_iter().map(Object::from).collect(),
-                ..Row::default()
+                ..Board::default()
             }),
             SnowNode::Box {
-                width: _,
-                height: _,
+                width,
+                height,
                 children,
             } => Object::from(Board {
-                id: crate::types::WidgetId::new(),
-                width: crate::types::Size::ViewportWidth,
-                height: crate::types::Size::ViewportHeight,
-                h_align: crate::types::HAlign::Center,
-                v_align: crate::types::VAlign::Middle,
+                width: crate::Size::Pixels(width),
+                height: crate::Size::Pixels(height),
                 children: children.into_iter().map(Object::from).collect(),
+                ..Board::default()
             }),
         }
     }
@@ -43,6 +43,17 @@ impl From<SnowNode> for Object {
 impl From<Object> for SnowNode {
     fn from(object: Object) -> Self {
         match object {
+            Object::Element(crate::Element::Board(board)) => match (board.width, board.height) {
+                (crate::Size::Content, crate::Size::Content) => {
+                    Self::column(board.children.into_iter().map(Self::from).collect())
+                }
+                (crate::Size::Pixels(width), crate::Size::Pixels(height)) => Self::box_(
+                    width,
+                    height,
+                    board.children.into_iter().map(Self::from).collect(),
+                ),
+                _ => Self::Widget(Box::new(board.into())),
+            },
             Object::Element(crate::elements::Element::Row(row)) => SnowNode::Row {
                 children: row.children.into_iter().map(SnowNode::from).collect(),
             },

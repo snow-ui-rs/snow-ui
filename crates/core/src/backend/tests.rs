@@ -408,11 +408,11 @@ fn component_roundtrips_into_library_object_and_world() {
 
     assert!(matches!(
         object,
-        crate::object::Object::Element(crate::elements::Element::Row(_))
+        crate::object::Object::Element(crate::elements::Element::Board(_))
     ));
     assert!(matches!(
         world.root,
-        crate::object::Object::Element(crate::elements::Element::Row(_))
+        crate::object::Object::Element(crate::elements::Element::Board(_))
     ));
 }
 
@@ -426,7 +426,7 @@ fn component_into_world_matches_the_library_world_bridge() {
     let world = component.into_world();
     assert!(matches!(
         world.root,
-        crate::object::Object::Element(crate::elements::Element::Row(_))
+        crate::object::Object::Element(crate::elements::Element::Board(_))
     ));
 }
 
@@ -499,4 +499,72 @@ fn app_can_be_built_from_real_library_world() {
 
     assert!(matches!(app.world().root, SnowNode::Row { .. }));
     assert!(matches!(app2.world().root, SnowNode::Row { .. }));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn box_dimensions_reach_native_renderers() {
+    use masonry::{layout::Length, properties::Dimensions};
+    let world = SnowWorld::new(SnowNode::box_(123.5, 64., vec![]));
+    let expected = Dimensions::width(Length::px(123.5)).with_height(Length::px(64.));
+    let mut adapter = MasonryAdapter::new();
+    let direct = adapter.build_world(&world);
+    let library: crate::World = world.into();
+    for widget in [
+        direct,
+        adapter.render_library_world(&library),
+        library.into_masonry_widget(),
+    ] {
+        assert_eq!(widget.properties.get::<Dimensions>(), Some(&expected));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn rebuild_keeps_the_snapshot_order_after_dispatch() {
+    let mut adapter = MasonryAdapter::new();
+    adapter.set_world(SnowWorld::new(SnowNode::row(vec![
+        SnowNode::button(2, "click"),
+        SnowNode::text(3, "edited"),
+    ])));
+    let snapshot = SnowWorld::new(SnowNode::row(vec![
+        SnowNode::text(3, "original"),
+        SnowNode::button(4, "added"),
+        SnowNode::button(2, "click"),
+    ]));
+    let _ = adapter.apply_message_and_rebuild(
+        &snapshot,
+        &SnowMessage::ButtonClicked {
+            button_id: 2,
+            count: 1,
+        },
+    );
+    let SnowNode::Row { children } = &adapter.world().root else {
+        unreachable!()
+    };
+    assert_eq!(children.len(), 3);
+    assert!(matches!(&children[0],SnowNode::Text{text,..} if text=="edited"));
+    assert_eq!(adapter.world().button_ids(), vec![4, 2]);
+    assert!(matches!(&children[2], SnowNode::Button{text,..} if text=="Clicked 1 times"));
+}
+
+#[test]
+fn legacy_setters_do_not_share_an_anonymous_state_slot() {
+    let mut root = SnowNode::row(vec![
+        SnowNode::text(0, "a"),
+        SnowNode::button(0, "b"),
+        SnowNode::button(0, "c"),
+    ]);
+    root.set_text_by_id(0, "label");
+    root.set_button_text(0, "button");
+    let SnowNode::Row { children } = root else {
+        unreachable!()
+    };
+    assert!(matches!(&children[0],SnowNode::Text{text,..} if text=="label"));
+    for child in &children[1..] {
+        assert!(matches!(child,SnowNode::Button{text,..} if text=="button"));
+    }
+    let mut state = super::SnowState::default();
+    state.set(0, "shared");
+    assert_eq!(state.get(0, "original"), "original");
 }

@@ -61,10 +61,16 @@ pub struct SnowState {
 
 impl SnowState {
     pub fn set(&mut self, id: u64, value: impl Into<String>) {
-        self.values.insert(id, value.into());
+        // Broadcasts are resolved against a typed tree, never a shared map slot.
+        if id != 0 {
+            self.values.insert(id, value.into());
+        }
     }
 
     pub fn get(&self, id: u64, fallback: &str) -> String {
+        if id == 0 {
+            return fallback.to_owned();
+        }
         self.values
             .get(&id)
             .cloned()

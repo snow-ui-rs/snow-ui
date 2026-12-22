@@ -69,6 +69,23 @@ Use `.clone()` when sharing an `EventBusHandle` because it no longer implements
 The desktop launcher still opens one window per event loop. The Web launcher
 mounts one document root and replaces it on the next launch.
 
+## Model state and layout
+
+For apps mounted from a view or component, edit the instance through
+`app.instance_mut()`. The next `world()` or render reads the updated view
+and keeps the same application data. Values in `instance.state` override
+the corresponding model labels.
+
+Use unique nonzero IDs for controls that need targeted updates. Anonymous
+text and button nodes with ID zero keep their own labels. A typed update
+with target zero broadcasts to controls of that type. During reconciliation,
+unique sibling IDs preserve state across moves. New and duplicate keys use
+the incoming values. Containers without keys match by position.
+
+A model column converts to a vertical `Board` with `Size::Content` on both
+axes. A model box uses `Size::Pixels` for width and height. Supply finite,
+nonnegative logical pixel values. Invalid dimensions use automatic sizing.
+
 ## Native button actions
 
 Pass the source ID and action from Masonry’s `on_action` callback to

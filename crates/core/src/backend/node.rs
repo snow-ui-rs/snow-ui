@@ -105,13 +105,7 @@ impl SnowNode {
     }
 
     pub fn set_text_by_id(&mut self, target_id: u64, text: impl Into<String>) {
-        let value = text.into();
-        if let Some(SnowNode::Button { text: current, .. }) = self.find_button_mut(target_id) {
-            *current = value.clone();
-        }
-        if let Some(SnowNode::Text { text: current, .. }) = self.find_text_mut(target_id) {
-            *current = value;
-        }
+        self.update_by_id(target_id, text);
     }
 
     fn find_text_mut(&mut self, target_id: u64) -> Option<&mut SnowNode> {
@@ -134,11 +128,18 @@ impl SnowNode {
     }
 
     pub fn set_button_text(&mut self, target_id: u64, text: impl Into<String>) {
-        self.set_text_by_id(target_id, text);
+        self.apply_update(&SnowUpdate::SetButtonText {
+            id: target_id,
+            text: text.into(),
+        });
     }
 
     pub fn update_by_id(&mut self, target_id: u64, text: impl Into<String>) -> bool {
         let value = text.into();
+        if target_id == 0 {
+            self.apply_update(&SnowUpdate::SetText { id: 0, text: value });
+            return true;
+        }
         let mut updated = false;
 
         if let Some(SnowNode::Button { text: current, .. }) = self.find_button_mut(target_id) {
@@ -182,80 +183,95 @@ impl SnowNode {
         }
     }
 
+    fn key(&self) -> Option<Key> {
+        match self {
+            Self::Text { id, .. } if *id != 0 => Some(Key::Text(*id)),
+            Self::Button { id, .. } if *id != 0 => Some(Key::Button(*id)),
+            Self::Widget(object) => {
+                let crate::Object::Element(element) = object.as_ref();
+                Some(Key::Widget(element.id()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The snapshot determines structure. Only uniquely keyed siblings carry
+    /// state across moves. Anonymous containers reconcile at the same position.
     pub fn reconcile(&self, snapshot: &SnowNode) -> SnowNode {
         match (self, snapshot) {
-            (SnowNode::Text { id: left_id, .. }, SnowNode::Text { id: right_id, .. })
-                if left_id == right_id =>
-            {
-                self.clone()
+            (Self::Row { children: old }, Self::Row { children }) => {
+                Self::row(merge_children(old, children))
             }
-            (SnowNode::Button { id: left_id, .. }, SnowNode::Button { id: right_id, .. })
-                if left_id == right_id =>
-            {
-                self.clone()
+            (Self::Column { children: old }, Self::Column { children }) => {
+                Self::column(merge_children(old, children))
             }
             (
-                SnowNode::Row {
-                    children: left_children,
-                },
-                SnowNode::Row {
-                    children: right_children,
-                },
-            ) => {
-                let mut merged = Vec::with_capacity(right_children.len());
-                for (left, right) in left_children.iter().zip(right_children.iter()) {
-                    merged.push(left.reconcile(right));
-                }
-                for extra in right_children.iter().skip(left_children.len()) {
-                    merged.push(extra.clone());
-                }
-                SnowNode::Row { children: merged }
-            }
-            (
-                SnowNode::Column {
-                    children: left_children,
-                },
-                SnowNode::Column {
-                    children: right_children,
-                },
-            ) => {
-                let mut merged = Vec::with_capacity(right_children.len());
-                for (left, right) in left_children.iter().zip(right_children.iter()) {
-                    merged.push(left.reconcile(right));
-                }
-                for extra in right_children.iter().skip(left_children.len()) {
-                    merged.push(extra.clone());
-                }
-                SnowNode::Column { children: merged }
-            }
-            (
-                SnowNode::Box {
-                    width: _,
-                    height: _,
-                    children: left_children,
-                },
-                SnowNode::Box {
+                Self::Box { children: old, .. },
+                Self::Box {
                     width,
                     height,
-                    children: right_children,
+                    children,
                 },
-            ) => {
-                let mut merged = Vec::with_capacity(right_children.len());
-                for (left, right) in left_children.iter().zip(right_children.iter()) {
-                    merged.push(left.reconcile(right));
+            ) => Self::box_(*width, *height, merge_children(old, children)),
+            (Self::Text { .. } | Self::Button { .. }, _)
+                if self.key().is_some() && self.key() == snapshot.key() =>
+            {
+                self.clone()
+            }
+            (Self::Widget(old), Self::Widget(new)) if self.key() == snapshot.key() => {
+                let crate::Object::Element(old) = old.as_ref();
+                let mut next = new.clone();
+                let crate::Object::Element(new) = next.as_mut();
+                match (old, new) {
+                    (crate::Element::TextInput(a), crate::Element::TextInput(b)) => {
+                        b.value = a.value.clone()
+                    }
+                    (crate::Element::Switch(a), crate::Element::Switch(b)) => {
+                        b.active = a.active_index();
+                        b.selection = a.selection.clone();
+                    }
+                    _ => {}
                 }
-                for extra in right_children.iter().skip(left_children.len()) {
-                    merged.push(extra.clone());
-                }
-                SnowNode::Box {
-                    width: *width,
-                    height: *height,
-                    children: merged,
-                }
+                Self::Widget(next)
             }
             _ => snapshot.clone(),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Key {
+    Text(u64),
+    Button(u64),
+    Widget(crate::WidgetId),
+}
+
+fn merge_children(old: &[SnowNode], next: &[SnowNode]) -> Vec<SnowNode> {
+    use std::collections::HashMap;
+    let mut by_key = HashMap::new();
+    for node in old {
+        if let Some(key) = node.key() {
+            by_key
+                .entry(key)
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(node));
+        }
+    }
+    let mut counts = HashMap::new();
+    for key in next.iter().filter_map(SnowNode::key) {
+        *counts.entry(key).or_insert(0usize) += 1;
+    }
+    next.iter()
+        .enumerate()
+        .map(|(index, node)| {
+            let previous = match node.key() {
+                Some(key) if counts[&key] == 1 => by_key.get(&key).copied().flatten(),
+                Some(_) => None,
+                None => old.get(index),
+            };
+            previous.map_or_else(|| node.clone(), |prior| prior.reconcile(node))
+        })
+        .collect()
 }
 
 /// Compatibility spelling for a World containing a model tree.

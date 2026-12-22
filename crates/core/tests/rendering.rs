@@ -470,3 +470,171 @@ fn captured_bus_does_not_keep_application_alive() {
     });
     assert!(unrelated.recv().now_or_never().is_none());
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn mounted_instance_edits_reach_the_world_without_losing_data() {
+    use snow_ui::{SnowApp, SnowNode, SnowUpdate};
+    let mut app = SnowApp::from_component(SnowNode::row(vec![
+        SnowNode::text(1, "before"),
+        SnowNode::button(2, "save"),
+    ]));
+    app.world().data.insert("n", 42usize);
+    app.instance_mut().unwrap().set_text(1, "edited");
+    assert!(
+        matches!(app.world().root.find_text(1),Some(SnowNode::Text{text,..}) if text=="edited")
+    );
+    app.instance_mut()
+        .unwrap()
+        .state
+        .insert(1, "override".into());
+    app.update_view(&SnowUpdate::SetButtonText {
+        id: 0,
+        text: "done".into(),
+    });
+    assert!(
+        matches!(app.world().root.find_text(1),Some(SnowNode::Text{text,..}) if text=="override")
+    );
+    assert_eq!(app.world().data.get::<usize>("n").unwrap().get(), 42);
+    app.set_root(SnowNode::text(3, "new"));
+    assert!(app.instance().is_none());
+    assert!(app.world().root.find_text(3).is_some());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn anonymous_labels_are_independent_and_broadcasts_are_typed() {
+    use snow_ui::{SnowNode, SnowUpdate, SnowView};
+    let mut view = SnowView::new(SnowNode::row(vec![
+        SnowNode::text(0, "a"),
+        SnowNode::button(0, "b"),
+        SnowNode::text(0, "c"),
+    ]));
+    assert!(!view.state.contains_key(&0));
+    let SnowNode::Row { children } = view.bind_state() else {
+        unreachable!()
+    };
+    assert!(matches!(&children[0], SnowNode::Text{text,..} if text=="a"));
+    assert!(matches!(&children[2], SnowNode::Text{text,..} if text=="c"));
+    view.apply_update(&SnowUpdate::SetText {
+        id: 0,
+        text: "all".into(),
+    });
+    let SnowNode::Row { children } = view.bind_state() else {
+        unreachable!()
+    };
+    assert!(matches!(&children[0], SnowNode::Text{text,..} if text=="all"));
+    assert!(matches!(&children[1], SnowNode::Button{text,..} if text=="b"));
+    assert!(matches!(&children[2], SnowNode::Text{text,..} if text=="all"));
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn nested_column_and_box_roundtrip() {
+    use snow_ui::SnowNode;
+    let root = SnowNode::column(vec![SnowNode::box_(
+        123.5,
+        64.,
+        vec![SnowNode::text(7, "item")],
+    )]);
+    let SnowNode::Column { children } = SnowNode::from(Object::from(root)) else {
+        panic!("lost column")
+    };
+    assert!(
+        matches!(&children[0], SnowNode::Box{width,height,children} if *width==123.5 && *height==64. && children[0].find_text(7).is_some())
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn reconcile_follows_keys_and_uses_the_new_structure() {
+    use snow_ui::SnowNode as N;
+    let old = N::box_(
+        10.,
+        20.,
+        vec![
+            N::text(1, "edit"),
+            N::button(2, "pressed"),
+            N::text(3, "removed"),
+            N::button(4, "old"),
+        ],
+    );
+    let next = N::box_(
+        40.,
+        50.,
+        vec![
+            N::text(5, "new"),
+            N::button(2, "default"),
+            N::text(4, "changed type"),
+            N::text(1, "original"),
+        ],
+    );
+    let N::Box {
+        width,
+        height,
+        children,
+    } = old.reconcile(&next)
+    else {
+        unreachable!()
+    };
+    assert_eq!((width, height, children.len()), (40., 50., 4));
+    assert!(matches!(&children[0], N::Text { id: 5, .. }));
+    assert!(matches!(&children[1],N::Button{text,..} if text=="pressed"));
+    assert!(matches!(&children[2],N::Text{text,..} if text=="changed type"));
+    assert!(matches!(&children[3],N::Text{text,..} if text=="edit"));
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test]
+fn vertical_layout_and_pixel_dimensions_reach_the_dom() {
+    use snow_ui::SnowNode as N;
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    root.set_id("snow-root");
+    document.body().unwrap().append_child(&root).unwrap();
+    snow_ui::launch_root(N::column(vec![N::box_(123.5, 64., vec![])]));
+    let column = root.first_element_child().unwrap();
+    assert!(
+        column
+            .get_attribute("style")
+            .unwrap()
+            .contains("flex-direction:column")
+    );
+    let child = column.first_element_child().unwrap();
+    assert_eq!(child.client_width(), 124);
+    assert_eq!(child.client_height(), 64);
+    snow_ui::launch(World::default);
+    root.remove();
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn reordered_inputs_keep_values_but_ambiguous_keys_use_fresh_content() {
+    use snow_ui::SnowNode as N;
+    let input = TextInput::default().with_value("original");
+    let mut replacement = TextInput::default().with_value("new");
+    replacement.id = input.id;
+    input.value.set("edited".into());
+    let old = N::column(vec![
+        N::from(Object::from(input)),
+        N::text(1, "old"),
+        N::text(2, "old"),
+    ]);
+    let next = N::column(vec![
+        N::text(1, "a"),
+        N::text(1, "b"),
+        N::from(Object::from(replacement)),
+        N::text(0, "anonymous"),
+    ]);
+    let N::Column { children } = old.reconcile(&next) else {
+        unreachable!()
+    };
+    assert!(matches!(&children[0],N::Text{text,..} if text=="a"));
+    assert!(matches!(&children[1],N::Text{text,..} if text=="b"));
+    let N::Widget(saved) = &children[2] else {
+        unreachable!()
+    };
+    assert!(
+        matches!(saved.as_ref(),Object::Element(snow_ui::Element::TextInput(field)) if field.value.get()=="edited")
+    );
+}

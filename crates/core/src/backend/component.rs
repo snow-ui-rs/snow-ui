@@ -28,7 +28,9 @@ impl SnowComponentInstance {
         match component {
             SnowComponent::Widget(_) => {}
             SnowComponent::Text { text, id } | SnowComponent::Button { text, id } => {
-                state.insert(*id, text.clone());
+                if *id != 0 {
+                    state.insert(*id, text.clone());
+                }
             }
             SnowComponent::Row { children }
             | SnowComponent::Column { children }
@@ -41,12 +43,25 @@ impl SnowComponentInstance {
     }
 
     pub fn set_text(&mut self, id: u64, text: impl Into<String>) {
+        if id == 0 {
+            self.apply_update(&SnowUpdate::SetText {
+                id,
+                text: text.into(),
+            });
+            return;
+        }
         let text = text.into();
         self.component.set_text_by_id(id, text.clone());
         self.state.insert(id, text);
     }
 
     pub fn apply_update(&mut self, update: &SnowUpdate) {
+        if matches!(
+            update,
+            SnowUpdate::SetText { id: 0, .. } | SnowUpdate::SetButtonText { id: 0, .. }
+        ) {
+            self.component.bind_values(&self.state);
+        }
         self.component.apply_update(update);
         match update {
             SnowUpdate::SetText { id, .. } | SnowUpdate::SetButtonText { id, .. } if *id == 0 => {
@@ -107,7 +122,9 @@ impl SnowNode {
     fn bind_values(&mut self, state: &HashMap<u64, String>) {
         match self {
             Self::Text { id, text } | Self::Button { id, text } => {
-                if let Some(value) = state.get(id) {
+                if *id != 0
+                    && let Some(value) = state.get(id)
+                {
                     text.clone_from(value);
                 }
             }
