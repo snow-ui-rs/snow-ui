@@ -141,6 +141,16 @@ impl<T> Drop for EventBusReceiver<T> {
 pub struct EventBusRecvError;
 
 impl<T: Message + Send + Sync> EventBusReceiver<T> {
+    fn closed() -> Self {
+        let (_, rx) = futures::channel::mpsc::unbounded();
+        Self {
+            key: std::any::TypeId::of::<T>(),
+            registry: std::sync::Weak::new(),
+            rx,
+            _marker: std::marker::PhantomData,
+        }
+    }
+
     /// Wait for the next message of type `T`.
     /// Returns `Ok(())` when a message arrives, or `Err(EventBusRecvError)` if the sender closed.
     pub async fn recv(&mut self) -> Result<(), EventBusRecvError> {
@@ -184,19 +194,26 @@ where
     }
 }
 
-/// A handle bound to the application in which it was obtained.
+/// A non-owning handle to the original application. Once it exits, sends and
+/// registrations are ignored and subscriptions yield a closed receiver.
 #[derive(Clone)]
 pub struct EventBusHandle {
-    pub(crate) app: crate::AppContext,
+    pub(crate) app: std::sync::Weak<crate::context::Services>,
 }
 
 impl EventBusHandle {
     pub fn send<T: Message + Send + Sync>(&self, msg: T) {
-        self.app.enter(|| self.app.0.bus.send(msg));
+        if let Some(owner) = self.app.upgrade() {
+            let app = crate::AppContext(owner);
+            app.enter(|| app.0.bus.send(msg));
+        }
     }
 
     pub fn subscribe<T: Message + Send + Sync>(&self) -> EventBusReceiver<T> {
-        self.app.0.bus.subscribe::<T>()
+        match self.app.upgrade() {
+            Some(app) => app.bus.subscribe::<T>(),
+            None => EventBusReceiver::closed(),
+        }
     }
 
     /// Register a handler instance for messages of type `T` with the application event bus.
@@ -206,7 +223,9 @@ impl EventBusHandle {
         H: MessageHandler<T> + 'static + Send + Sync,
         T: Message + 'static + Send + Sync,
     {
-        self.app.0.bus.register_handler::<H, T>(h)
+        if let Some(app) = self.app.upgrade() {
+            app.bus.register_handler::<H, T>(h);
+        }
     }
 }
 

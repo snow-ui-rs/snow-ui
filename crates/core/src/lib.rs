@@ -315,12 +315,11 @@ fn run_masonry_window(world: World) {
                 });
             } else if action.is::<ButtonPress>() {
                 let id = self.region.find(&mut |region| {
-                    region.platform.clicks.iter().find_map(|(tag, id)| {
-                        ctx.render_root(window_id)
-                            .get_widget_with_tag(*tag)
-                            .is_some_and(|widget| widget.id() == widget_id)
-                            .then_some(*id)
-                    })
+                    region
+                        .platform
+                        .clicks
+                        .iter()
+                        .find_map(|(source, id)| (*source == widget_id).then_some(*id))
                 });
                 if let Some(id) = id {
                     crate::trigger_click_handler(id);

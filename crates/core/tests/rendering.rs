@@ -424,3 +424,49 @@ fn contexts_isolate_messages_and_identical_click_ids() {
     assert_eq!(a.recv().now_or_never(), Some(Ok(())));
     assert!(b.recv().now_or_never().is_none());
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn captured_bus_does_not_keep_application_alive() {
+    use futures::FutureExt;
+    use std::sync::Arc;
+    struct Ping;
+    impl Message for Ping {}
+    struct Handler;
+    impl MessageHandler<Ping> for Handler {
+        async fn handle(&mut self, _: &Ping, _: &mut MessageContext) {}
+    }
+
+    let app = AppContext::new();
+    let bus = app.event_bus();
+    let mut receiver = bus.subscribe::<Ping>();
+    let value = Arc::new(());
+    let probe = Arc::downgrade(&value);
+    app.enter(|| {
+        let captured = event_bus();
+        let id = WidgetId::new();
+        register_click_handler(id, move || {
+            let _ = &value;
+            captured.send(Ping);
+        });
+        trigger_click_handler(id);
+    });
+    assert_eq!(receiver.recv().now_or_never(), Some(Ok(())));
+    drop(app);
+    assert!(probe.upgrade().is_none());
+    assert!(matches!(receiver.recv().now_or_never(), Some(Err(_))));
+    assert!(matches!(
+        bus.subscribe::<Ping>().recv().now_or_never(),
+        Some(Err(_))
+    ));
+    let other = AppContext::new();
+    let mut unrelated = other.event_bus().subscribe::<Ping>();
+    other.enter(|| {
+        bus.send(Ping);
+        let handler = Arc::new(HandlerMutex::new(Handler));
+        let weak = Arc::downgrade(&handler);
+        bus.register_handler::<_, Ping>(handler);
+        assert!(weak.upgrade().is_none());
+    });
+    assert!(unrelated.recv().now_or_never().is_none());
+}

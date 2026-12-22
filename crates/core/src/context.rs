@@ -64,7 +64,9 @@ impl AppContext {
     }
 
     pub fn event_bus(&self) -> crate::EventBusHandle {
-        crate::EventBusHandle { app: self.clone() }
+        crate::EventBusHandle {
+            app: Arc::downgrade(&self.0),
+        }
     }
 }
 

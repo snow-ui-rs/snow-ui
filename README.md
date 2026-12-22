@@ -59,12 +59,23 @@ app.launch(move || {
 Framework callbacks and timers inherit the context. For your own threads,
 use `app.enter(|| ...)` around synchronous work such as switching branches.
 For tasks on another executor, use `app.scope(future).await`. A handle from
-`app.event_bus()` keeps its original application when moved across threads.
+`app.event_bus()` stays bound to its original application across threads
+without keeping it alive. Keep an `AppContext` clone while the application
+is in use. After the last owner drops, sends and registrations are ignored.
+New subscriptions immediately return a closed receiver.
 Use `.clone()` when sharing an `EventBusHandle` because it no longer implements
 `Copy`.
 
 The desktop launcher still opens one window per event loop. The Web launcher
 mounts one document root and replaces it on the next launch.
+
+## Native button actions
+
+Pass the source ID and action from Masonry’s `on_action` callback to
+`adapter.dispatch_action(widget_id, &action)`. Use the adapter that built
+the displayed tree. Rebuilding replaces its button mappings. Unknown IDs,
+non-button actions, duplicate button targets and the reserved broadcast
+target zero return `None`.
 
 ## Widget identity and rendering
 

@@ -27,7 +27,7 @@ pub(crate) fn add_masonry_child(container: Flex, child: &Object, widget: NewWidg
 }
 #[derive(Default)]
 pub(crate) struct Native {
-    pub clicks: Vec<(WidgetTag<MasonryButton>, WidgetId)>,
+    pub clicks: Vec<(masonry::core::WidgetId, WidgetId)>,
 }
 
 impl crate::mount::Platform for Native {
@@ -38,9 +38,9 @@ impl crate::mount::Platform for Native {
 
 impl Native {
     fn button(&mut self, button: &crate::Button) -> NewWidget<MasonryButton> {
-        let tag = WidgetTag::unique();
-        self.clicks.push((tag, button.id));
-        NewWidget::new(MasonryButton::with_text(button.text.clone())).with_tag(tag)
+        let widget = NewWidget::new(MasonryButton::with_text(button.text.clone()));
+        self.clicks.push((widget.id(), button.id));
+        widget
     }
 
     pub fn branch(
