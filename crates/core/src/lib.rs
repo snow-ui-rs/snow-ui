@@ -3,7 +3,6 @@
 //
 // All implementation details are now split into separate modules for maintainability.
 
-pub mod backend;
 mod context;
 pub use context::AppContext;
 pub mod data;
@@ -31,12 +30,6 @@ pub mod time {
 }
 
 // Re-export the public API for ergonomic `snow_ui::...` usage.
-#[cfg(not(target_arch = "wasm32"))]
-pub use crate::backend::masonry_backend;
-pub use crate::backend::{
-    SnowAction, SnowApp, SnowComponent, SnowComponentInstance, SnowMessage, SnowNode, SnowRuntime,
-    SnowState, SnowUpdate, SnowView, SnowWorld,
-};
 pub use crate::data::{Data, DataTypeMismatch};
 pub use crate::elements::{
     Appearance, BodyType, Button, Element, Form, Girl, GirlActions, HairColor, IntervalTimer,
@@ -188,11 +181,6 @@ pub fn trigger_click_handler(id: WidgetId) {
     }
 }
 
-#[deprecated(note = "use trigger_click_handler with the clicked control's WidgetId")]
-pub fn trigger_clicks() {
-    // Deliberately no-op: there is no safe target to dispatch without an ID.
-}
-
 /// Macro to register a `MessageHandler` implementation and automatically submit it to inventory.
 ///
 /// Actual implementation is the same behavior that existed in the legacy monolithic `lib.rs`.
@@ -241,10 +229,10 @@ pub mod prelude {
         AppContext, Appearance, Board, BodyType, Button, Card, ClickHandler, Data,
         DataTypeMismatch, Form, Girl, GirlActions, HAlign, HairColor, HandlerMutex,
         HandlerRegistryEntry, InnerMovement, InnerTicker, IntervalTimer, IntoObject, Message,
-        MessageContext, MessageHandler, MessageReceiver, Object, Row, ServerApi, SkinColor, State,
-        Switch, Text, TextClock, TextInput, UpdateContext, VAlign, VIEWPORT_HEIGHT, VIEWPORT_WIDTH,
-        WidgetId, World, event_bus, has_registered_handlers, register_click_handler,
-        register_handlers_for_instance, run_async, trigger_click_handler,
+        MessageContext, MessageHandler, MessageReceiver, Object, Row, ServerApi, Size, SkinColor,
+        State, Switch, Text, TextClock, TextInput, UpdateContext, VAlign, VIEWPORT_HEIGHT,
+        VIEWPORT_WIDTH, WidgetId, World, event_bus, has_registered_handlers,
+        register_click_handler, register_handlers_for_instance, run_async, trigger_click_handler,
     };
 
     pub use crate::time::Duration;
@@ -314,13 +302,9 @@ fn run_masonry_window(world: World) {
                     Some(())
                 });
             } else if action.is::<ButtonPress>() {
-                let id = self.region.find(&mut |region| {
-                    region
-                        .platform
-                        .clicks
-                        .iter()
-                        .find_map(|(source, id)| (*source == widget_id).then_some(*id))
-                });
+                let id = self
+                    .region
+                    .find(&mut |region| region.platform.click_target(widget_id));
                 if let Some(id) = id {
                     crate::trigger_click_handler(id);
                     request_render_refresh_for_active_window();
@@ -379,6 +363,10 @@ fn run_masonry_window(world: World) {
         clock: None,
     };
     driver.sync_clock();
+    // A background writer can dirty a binding before the proxy is attached.
+    if driver.region.has_pending() {
+        request_render_refresh_for_active_window();
+    }
 
     masonry_winit::app::run_with(
         event_loop,
@@ -415,28 +403,6 @@ pub fn launch<F: FnOnce() -> World>(builder: F) {
     }
 }
 
-/// Launch a concrete library `World` immediately.
-pub fn launch_world(world: World) {
-    launch(|| world);
-}
-
-/// Launch a concrete `Object` as the app root.
-pub fn launch_object(object: Object) {
-    launch_world(World {
-        root: object,
-        data: Data::default(),
-    });
-}
-
-/// Launch a Snow component tree as the app root.
-pub fn launch_component(component: SnowComponent) {
-    launch_world(component.into_world());
-}
-
-/// Launch a Snow node tree as the app root.
-pub fn launch_root(root: SnowNode) {
-    launch_world(World {
-        root: root.into(),
-        data: Data::default(),
-    });
-}
+#[cfg(all(feature = "bench-internals", not(target_arch = "wasm32")))]
+#[doc(hidden)]
+pub mod bench_support;

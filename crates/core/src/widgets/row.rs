@@ -1,12 +1,3 @@
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::core::NewWidget;
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::layout::Dim;
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::properties::Dimensions;
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::widgets::Flex;
-
 use crate::elements::Element;
 use crate::object::Object;
 use crate::types::{HAlign, WidgetId};
@@ -25,17 +16,6 @@ impl Default for Row {
             h_align: HAlign::Left,
             children: vec![],
         }
-    }
-}
-
-impl Row {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn into_masonry_widget(&self) -> NewWidget<Flex> {
-        let mut row = Flex::row();
-        for child in &self.children {
-            row = row.with_fixed(child.into_masonry_widget());
-        }
-        NewWidget::new(row).with_props(Dimensions::width(Dim::MaxContent))
     }
 }
 

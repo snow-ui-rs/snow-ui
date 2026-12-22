@@ -1,14 +1,3 @@
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::core::NewWidget;
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::layout::Dim;
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::properties::Dimensions;
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::properties::types::MainAxisAlignment;
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::widgets::{Button as MasonryButton, Flex};
-
 use crate::elements::{Button, Element};
 use crate::object::Object;
 use crate::traits::IntoObject;
@@ -94,24 +83,6 @@ impl std::fmt::Debug for Form {
 }
 
 impl Form {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn into_masonry_widget(&self) -> NewWidget<Flex> {
-        let mut column = Flex::column();
-        for child in &self.children {
-            column = crate::object::add_masonry_child(column, child, child.into_masonry_widget());
-        }
-        let mut buttons = Flex::row().main_axis_alignment(MainAxisAlignment::Center);
-        buttons = buttons.with_fixed(NewWidget::new(MasonryButton::with_text(
-            self.submit_button.text.clone(),
-        )));
-        buttons = buttons.with_fixed(NewWidget::new(MasonryButton::with_text(
-            self.reset_button.text.clone(),
-        )));
-        column =
-            column.with_fixed(NewWidget::new(buttons).with_props(Dimensions::width(Dim::Stretch)));
-        NewWidget::new(column).with_props(Dimensions::width(Dim::MaxContent))
-    }
-
     // Cloning a widget normally shares its live state. Freeze inputs and
     // branch selection before returning control to the event loop.
     fn submission_snapshot(&self) -> Self {

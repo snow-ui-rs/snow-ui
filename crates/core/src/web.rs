@@ -5,7 +5,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Document, Element, Event, HtmlInputElement};
 
-use crate::elements::Element as SnowElement;
+use crate::elements::Element as UiElement;
 use crate::object::{Object, World};
 
 use crate::mount::{Binding, Platform, Region, Render};
@@ -72,7 +72,11 @@ pub fn launch_world(world: World) {
         clock: RefCell::new(None),
     });
     mount.sync_clock();
+    let pending = mount.region.borrow().has_pending();
     drop(MOUNT.replace(Some(mount)));
+    if pending {
+        request_render_refresh();
+    }
 }
 
 impl Mount {
@@ -220,9 +224,9 @@ fn render_group(
     element
 }
 
-fn render_element(document: &Document, element: &SnowElement, region: &mut Region<Web>) -> Element {
+fn render_element(document: &Document, element: &UiElement, region: &mut Region<Web>) -> Element {
     match element {
-        SnowElement::Board(board) => {
+        UiElement::Board(board) => {
             let node = render_group(document, "div", &board.children, false, region);
             let mut style = node.get_attribute("style").unwrap_or_default();
             for (axis, size) in [("width", board.width), ("height", board.height)] {
@@ -238,17 +242,17 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
             set_widget_id(&node, board.id);
             node
         }
-        SnowElement::Card(card) => {
+        UiElement::Card(card) => {
             let node = render_group(document, "div", &card.children, false, region);
             set_widget_id(&node, card.id);
             node
         }
-        SnowElement::Row(row) => {
+        UiElement::Row(row) => {
             let node = render_group(document, "div", &row.children, true, region);
             set_widget_id(&node, row.id);
             node
         }
-        SnowElement::Text(text) => {
+        UiElement::Text(text) => {
             let element = document.create_element("span").unwrap();
             let value = if text.state.is_some() {
                 region.bind_label(element.clone(), text)
@@ -262,7 +266,7 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
             set_widget_id(&element, text.id);
             element
         }
-        SnowElement::TextClock(clock) => {
+        UiElement::TextClock(clock) => {
             let value = clock.visible_text();
             let element = element_with_text(document, "span", &value);
             region
@@ -274,7 +278,7 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
             set_widget_id(&element, clock.id);
             element
         }
-        SnowElement::Button(button) => {
+        UiElement::Button(button) => {
             let button_element = element_with_text(document, "button", &button.text);
             set_widget_id(&button_element, button.id);
             let widget_id = button.id;
@@ -282,7 +286,7 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
             listen(region, &button_element, "click", callback);
             button_element
         }
-        SnowElement::Form(form) => {
+        UiElement::Form(form) => {
             let form_element = render_group(document, "form", &form.children, false, region);
             set_widget_id(&form_element, form.id);
             let buttons = document
@@ -330,7 +334,7 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
                 .expect("failed to append Snow UI form buttons");
             form_element
         }
-        SnowElement::TextInput(input) => {
+        UiElement::TextInput(input) => {
             let wrapper = document
                 .create_element("label")
                 .expect("failed to create Snow UI input label");
@@ -384,7 +388,7 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
                 .expect("failed to append Snow UI input");
             wrapper
         }
-        SnowElement::Switch(switch_) => {
+        UiElement::Switch(switch_) => {
             let wrapper = document
                 .create_element("div")
                 .expect("failed to create Snow UI switch");
@@ -394,7 +398,7 @@ fn render_element(document: &Document, element: &SnowElement, region: &mut Regio
             });
             wrapper
         }
-        SnowElement::Girl(girl) => {
+        UiElement::Girl(girl) => {
             let node = render_girl(document);
             set_widget_id(&node, girl.id);
             node

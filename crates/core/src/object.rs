@@ -1,7 +1,5 @@
 //! Object trees, world state and targeted updates.
 #[cfg(not(target_arch = "wasm32"))]
-mod metadata;
-#[cfg(not(target_arch = "wasm32"))]
 mod native;
 use crate::elements::{Element, Text, TextClock};
 use crate::layout::{Board, Card, Row};
@@ -10,7 +8,7 @@ use crate::widgets::Girl;
 #[cfg(not(target_arch = "wasm32"))]
 use masonry::{core::NewWidget, widgets::Flex};
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::{Native, add_masonry_child};
+pub(crate) use native::Native;
 
 #[derive(Clone)]
 pub enum Object {
@@ -25,197 +23,153 @@ impl std::fmt::Debug for Object {
     }
 }
 
-impl Object {
-    pub fn update_text_recursive(&mut self, text: impl Into<String>) {
-        self.apply_update(&crate::SnowUpdate::SetText {
-            id: 0,
-            text: text.into(),
+/// The application tree and its shared data.
+#[derive(Debug, Clone)]
+pub struct World {
+    pub root: Object,
+    pub data: crate::Data,
+}
+
+impl World {
+    pub fn new(root: impl Into<Object>) -> Self {
+        Self {
+            root: root.into(),
+            data: Default::default(),
+        }
+    }
+
+    /// Replace a label, including in inactive branches. None selects all labels.
+    pub fn set_text(&mut self, target: Option<crate::WidgetId>, text: impl AsRef<str>) {
+        self.root.visit_mut(&mut |element| {
+            if let Element::Text(label) = element
+                && target.is_none_or(|id| id == label.id)
+            {
+                label.set_text(text.as_ref());
+            }
         });
     }
 
-    pub fn update_button_text_recursive(&mut self, text: impl Into<String>) {
-        self.apply_update(&crate::SnowUpdate::SetButtonText {
-            id: 0,
-            text: text.into(),
-        });
-    }
-
-    /// Nonzero IDs address individual controls, including inactive branches.
-    /// Zero retains the original recursive update behavior.
-    pub fn apply_update(&mut self, update: &crate::SnowUpdate) {
-        use crate::SnowUpdate::{SetButtonText, SetText};
-        let Object::Element(element) = self;
-        let children = match element {
-            Element::Board(board) => &mut board.children,
-            Element::Card(card) => &mut card.children,
-            Element::Row(row) => &mut row.children,
-            Element::Switch(switch) => &mut switch.children,
+    /// Replace a button caption. None selects all buttons, including form controls.
+    pub fn set_button_text(&mut self, target: Option<crate::WidgetId>, text: impl AsRef<str>) {
+        let set = |button: &mut crate::Button| {
+            if target.is_none_or(|id| id == button.id) {
+                button.set_text(text.as_ref());
+            }
+        };
+        self.root.visit_mut(&mut |element| match element {
+            Element::Button(button) => set(button),
             Element::Form(form) => {
-                if let SetButtonText { id, text } = update {
-                    for button in [&mut form.submit_button, &mut form.reset_button] {
-                        if *id == button.id.update_id() {
-                            button.set_text(text);
-                        }
+                set(&mut form.submit_button);
+                set(&mut form.reset_button);
+            }
+            _ => {}
+        });
+    }
+
+    /// Adopt a new tree while retaining application data and matching control state.
+    pub fn reconcile(&mut self, root: impl Into<Object>) {
+        let mut next = root.into();
+        next.restore(&self.root);
+        self.root = next;
+    }
+}
+
+impl Object {
+    pub fn id(&self) -> crate::WidgetId {
+        let Self::Element(element) = self;
+        element.id()
+    }
+
+    fn visit_mut(&mut self, visit: &mut impl FnMut(&mut Element)) {
+        let Self::Element(element) = self;
+        visit(element);
+        let children = match element {
+            Element::Board(w) => &mut w.children,
+            Element::Row(w) => &mut w.children,
+            Element::Card(w) => &mut w.children,
+            Element::Switch(w) => &mut w.children,
+            Element::Form(w) => &mut w.children,
+            _ => return,
+        };
+        for child in children {
+            child.visit_mut(visit);
+        }
+    }
+
+    // A freshly constructed root container may still hold keyed children.
+    fn restore(&mut self, previous: &Self) {
+        let same = self.id() == previous.id();
+        let (Self::Element(next), Self::Element(old)) = (self, previous);
+        let (children, old_children) = match (next, old) {
+            (Element::Board(a), Element::Board(b)) => (&mut a.children, &b.children),
+            (Element::Row(a), Element::Row(b)) => (&mut a.children, &b.children),
+            (Element::Card(a), Element::Card(b)) => (&mut a.children, &b.children),
+            (Element::Form(a), Element::Form(b)) => {
+                for (new, old) in [
+                    (&mut a.submit_button, &b.submit_button),
+                    (&mut a.reset_button, &b.reset_button),
+                ] {
+                    if new.id == old.id {
+                        new.text = old.text.clone();
                     }
                 }
-                &mut form.children
+                (&mut a.children, &b.children)
             }
-            Element::Text(label) => {
-                if let SetText { id, text } = update
-                    && (*id == 0 || *id == label.id.update_id())
-                {
-                    label.set_text(text);
+            (Element::Switch(a), Element::Switch(b)) => {
+                if same {
+                    a.active = b.active_index();
+                    a.selection = b.selection.clone();
                 }
+                (&mut a.children, &b.children)
+            }
+            (Element::TextInput(a), Element::TextInput(b)) if same => {
+                a.value = b.value.clone();
                 return;
             }
-            Element::Button(button) => {
-                if let SetButtonText { id, text } = update
-                    && (*id == 0 || *id == button.id.update_id())
-                {
-                    button.set_text(text);
-                }
+            (Element::Text(a), Element::Text(b))
+                if same && a.state.is_none() && b.state.is_none() =>
+            {
+                a.text = b.text.clone();
                 return;
             }
-            _ => return,
-        };
-        for child in children {
-            child.apply_update(update);
-        }
-    }
-
-    pub fn apply_message(&mut self, message: &crate::backend::SnowMessage) {
-        for update in message.to_updates() {
-            self.apply_update(&update);
-        }
-    }
-}
-
-/// A root tree and its shared application data. The DSL uses Object by default.
-#[derive(Debug, Clone)]
-pub struct World<Root = Object> {
-    pub root: Root,
-    pub data: crate::data::Data,
-}
-
-impl Object {
-    pub(crate) fn collect_button_ids(&self, ids: &mut Vec<u64>) {
-        let Object::Element(element) = self;
-        let children = match element {
-            Element::Button(button) => return ids.push(button.id.update_id()),
-            Element::Board(board) => &board.children,
-            Element::Card(card) => &card.children,
-            Element::Row(row) => &row.children,
-            Element::Form(form) => {
-                for child in &form.children {
-                    child.collect_button_ids(ids);
-                }
-                ids.extend([
-                    form.submit_button.id.update_id(),
-                    form.reset_button.id.update_id(),
-                ]);
-                return;
-            }
-            Element::Switch(switch) => {
-                if let Some(child) = switch.children.get(switch.active_index()) {
-                    child.collect_button_ids(ids);
-                }
+            (Element::Button(a), Element::Button(b)) if same => {
+                a.text = b.text.clone();
                 return;
             }
             _ => return,
         };
+        // Duplicate sibling IDs on either side cannot identify a unique owner.
+        let mut index = std::collections::HashMap::with_capacity(old_children.len());
+        for child in old_children {
+            index
+                .entry(child.id())
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some((child, 0usize)));
+        }
+        for child in children.iter() {
+            if let Some(Some((_, count))) = index.get_mut(&child.id()) {
+                *count += 1;
+            }
+        }
         for child in children {
-            child.collect_button_ids(ids);
-        }
-    }
-
-    pub fn has_text_clock(&self) -> bool {
-        match self {
-            Object::Element(Element::TextClock(_)) => true,
-            Object::Element(Element::Board(board)) => {
-                board.children.iter().any(Object::has_text_clock)
+            if let Some(Some((old, 1))) = index.get(&child.id()) {
+                child.restore(old);
             }
-            Object::Element(Element::Card(card)) => {
-                card.children.iter().any(Object::has_text_clock)
-            }
-            Object::Element(Element::Row(row)) => row.children.iter().any(Object::has_text_clock),
-            Object::Element(Element::Form(form)) => {
-                form.children.iter().any(Object::has_text_clock)
-            }
-            Object::Element(Element::Switch(switch_)) => {
-                switch_.children.iter().any(Object::has_text_clock)
-            }
-            Object::Element(
-                Element::Text(_) | Element::Button(_) | Element::TextInput(_) | Element::Girl(_),
-            ) => false,
-        }
-    }
-
-    pub fn switch_active_indices(&self, indices: &mut Vec<usize>) {
-        match self {
-            Object::Element(Element::Switch(switch_)) => {
-                indices.push(switch_.active_index());
-                for child in &switch_.children {
-                    child.switch_active_indices(indices);
-                }
-            }
-            Object::Element(Element::Board(board)) => {
-                for child in &board.children {
-                    child.switch_active_indices(indices);
-                }
-            }
-            Object::Element(Element::Card(card)) => {
-                for child in &card.children {
-                    child.switch_active_indices(indices);
-                }
-            }
-            Object::Element(Element::Row(row)) => {
-                for child in &row.children {
-                    child.switch_active_indices(indices);
-                }
-            }
-            Object::Element(Element::Form(form)) => {
-                for child in &form.children {
-                    child.switch_active_indices(indices);
-                }
-            }
-            Object::Element(
-                Element::Text(_)
-                | Element::TextClock(_)
-                | Element::Button(_)
-                | Element::TextInput(_)
-                | Element::Girl(_),
-            ) => {}
         }
     }
 }
 
 impl World {
+    /// Build a native snapshot. Use launch for live updates and event handling.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn into_masonry_widget(&self) -> NewWidget<Flex> {
-        self.root.into_masonry_widget()
-    }
-
-    pub fn button_ids(&self) -> Vec<u64> {
-        let mut ids = Vec::new();
-        self.root.collect_button_ids(&mut ids);
-        ids
-    }
-
-    pub fn apply_update(&mut self, update: &crate::backend::SnowUpdate) {
-        self.root.apply_update(update);
-    }
-
-    pub fn apply_message(&mut self, message: &crate::backend::SnowMessage) {
-        self.root.apply_message(message);
+        self.root.mount_native(&mut Default::default())
     }
 }
 
 impl Default for World {
     fn default() -> Self {
-        Self {
-            root: Object::from(Element::from(Board::default())),
-            data: crate::data::Data::default(),
-        }
+        Self::new(Board::default())
     }
 }
 

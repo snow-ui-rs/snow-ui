@@ -129,8 +129,11 @@ impl<P: Platform> Region<P> {
             match target {
                 Target::Label(index) => {
                     let binding = &mut self.labels[index];
-                    let (value, subscription) =
-                        Subscription::track(&self.dirty, target, || binding.source.visible_text());
+                    let (value, subscription) = binding
+                        .subscription
+                        .take()
+                        .expect("mounted label")
+                        .evaluate(|| binding.source.visible_text());
                     if subscription.is_empty() {
                         self.untracked.insert(index);
                     } else {
@@ -165,6 +168,14 @@ impl<P: Platform> Region<P> {
                 branch.index = index;
             }
         }
+    }
+
+    pub fn has_pending(&self) -> bool {
+        !self.dirty.lock().unwrap().is_empty()
+            || self
+                .branches
+                .iter()
+                .any(|branch| branch.child.has_pending())
     }
 
     pub fn has_clocks(&self) -> bool {

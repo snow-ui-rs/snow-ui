@@ -157,31 +157,38 @@ async fn switching_preserves_sibling_focus_and_releases_detached_listeners() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn model_updates_target_only_the_named_widget_across_conversions() {
-    use snow_ui::{SnowComponent, SnowNode, SnowUpdate};
-    let mut world = SnowComponent::row(vec![
-        SnowComponent::button(71, "first"),
-        SnowComponent::button(72, "second"),
-        SnowComponent::text(73, "label"),
-    ])
-    .into_world();
-    assert_eq!(world.button_ids(), [71, 72]);
-    world.apply_update(&SnowUpdate::SetButtonText {
-        id: 72,
-        text: "changed".into(),
+fn targeted_updates_and_broadcasts_use_widget_identity() {
+    use snow_ui::Element;
+    let first = Button::new("first");
+    let second = Button::new("second");
+    let target = second.id;
+    let label = Object::from("label");
+    let mut world = World::new(Row {
+        children: vec![first.into(), second.into(), label],
+        ..default()
     });
-    world.apply_update(&SnowUpdate::SetText {
-        id: 99,
-        text: "missing".into(),
-    });
-    let snapshot = SnowNode::from(world.root);
+    world.set_button_text(Some(target), "edited");
+    world.set_text(Some(target), "wrong type");
+    world.set_button_text(Some(WidgetId::new()), "missing");
+    let Object::Element(Element::Row(row)) = &world.root else {
+        unreachable!()
+    };
     assert!(
-        matches!(snapshot.find_button(71), Some(SnowNode::Button {text, ..}) if text == "first")
+        matches!(&row.children[0], Object::Element(Element::Button(b)) if b.text.as_ref()=="first")
     );
     assert!(
-        matches!(snapshot.find_button(72), Some(SnowNode::Button {text, ..}) if text == "changed")
+        matches!(&row.children[1], Object::Element(Element::Button(b)) if b.text.as_ref()=="edited")
     );
-    assert!(matches!(snapshot.find_text(73), Some(SnowNode::Text {text, ..}) if text == "label"));
+    world.set_text(None, "all");
+    let Object::Element(Element::Row(row)) = &world.root else {
+        unreachable!()
+    };
+    assert!(
+        matches!(&row.children[1], Object::Element(Element::Button(b)) if b.text.as_ref()=="edited")
+    );
+    assert!(
+        matches!(&row.children[2], Object::Element(Element::Text(t)) if t.visible_text()=="all")
+    );
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -217,17 +224,12 @@ async fn direct_writes_update_bound_text_without_replacing_unchanged_nodes() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn dynamic_text_is_released_after_the_last_owner_drops() {
-    use snow_ui::{Element, SnowNode};
     use std::sync::Arc;
-
-    let Object::Element(Element::Text(mut label)) = Object::from(SnowNode::text(1, "before"))
-    else {
-        unreachable!()
+    let mut label = Text {
+        text: "before".into(),
+        ..default()
     };
-    let Object::Element(Element::Button(mut button)) = Object::from(SnowNode::button(2, "before"))
-    else {
-        unreachable!()
-    };
+    let mut button = Button::new("before");
     let clone = button.clone();
     let original = Arc::downgrade(&button.text);
     button.set_text("after");
@@ -279,21 +281,12 @@ fn macros_accept_owned_and_borrowed_labels() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn world_conversion_preserves_live_fields_branches_and_application_data() {
-    use snow_ui::{Element, SnowApp, SnowWorld};
-    let button = Button::new("save");
-    let id = button.id;
-    let restored = Object::from(snow_ui::SnowNode::from(Object::from(button)));
-    assert!(matches!(restored, Object::Element(Element::Button(b)) if b.id == id));
+fn world_clones_share_live_fields_branches_and_application_data() {
+    use snow_ui::Element;
     let mut switch = pages();
-    let world = World {
-        root: switch.clone().into(),
-        data: Data::default(),
-    };
+    let world = World::new(switch.clone());
     let count = world.data.insert("count", 1usize);
-    let app = SnowApp::from_world(world);
-    let model: SnowWorld = app.world().clone();
-    let restored: World = model.into();
+    let restored = world.clone();
     count.set(9);
     assert_eq!(restored.data.get::<usize>("count").unwrap().get(), 9);
     switch.switch_to(1);
@@ -312,27 +305,6 @@ fn world_conversion_preserves_live_fields_branches_and_application_data() {
     };
     assert_eq!(saved_input.id, input.id);
     assert_eq!(saved_input.value.get(), "still live");
-}
-
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
-#[cfg_attr(not(target_arch = "wasm32"), test)]
-fn mounting_a_view_keeps_existing_overrides_and_typed_updates_in_sync() {
-    use snow_ui::{SnowApp, SnowComponent, SnowNode, SnowUpdate, SnowView};
-    let mut view = SnowView::new(SnowComponent::button(1, "initial"));
-    view.set_text(1, "edited");
-    let mut app = SnowApp::from_view(view);
-    assert_eq!(app.instance().unwrap().state[&1], "edited");
-    app.update_view(&SnowUpdate::SetText {
-        id: 1,
-        text: "wrong type".into(),
-    });
-    assert_eq!(app.instance().unwrap().state[&1], "edited");
-    app.update_view(&SnowUpdate::SetButtonText {
-        id: 0,
-        text: "all".into(),
-    });
-    assert_eq!(app.instance().unwrap().state[&1], "all");
-    assert!(matches!(&app.world().root, SnowNode::Button {text, ..} if text == "all"));
 }
 
 async fn check_handler_progress() {
@@ -473,126 +445,100 @@ fn captured_bus_does_not_keep_application_alive() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn mounted_instance_edits_reach_the_world_without_losing_data() {
-    use snow_ui::{SnowApp, SnowNode, SnowUpdate};
-    let mut app = SnowApp::from_component(SnowNode::row(vec![
-        SnowNode::text(1, "before"),
-        SnowNode::button(2, "save"),
-    ]));
-    app.world().data.insert("n", 42usize);
-    app.instance_mut().unwrap().set_text(1, "edited");
-    assert!(
-        matches!(app.world().root.find_text(1),Some(SnowNode::Text{text,..}) if text=="edited")
-    );
-    app.instance_mut()
-        .unwrap()
-        .state
-        .insert(1, "override".into());
-    app.update_view(&SnowUpdate::SetButtonText {
-        id: 0,
-        text: "done".into(),
-    });
-    assert!(
-        matches!(app.world().root.find_text(1),Some(SnowNode::Text{text,..}) if text=="override")
-    );
-    assert_eq!(app.world().data.get::<usize>("n").unwrap().get(), 42);
-    app.set_root(SnowNode::text(3, "new"));
-    assert!(app.instance().is_none());
-    assert!(app.world().root.find_text(3).is_some());
-}
-
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
-#[cfg_attr(not(target_arch = "wasm32"), test)]
-fn anonymous_labels_are_independent_and_broadcasts_are_typed() {
-    use snow_ui::{SnowNode, SnowUpdate, SnowView};
-    let mut view = SnowView::new(SnowNode::row(vec![
-        SnowNode::text(0, "a"),
-        SnowNode::button(0, "b"),
-        SnowNode::text(0, "c"),
-    ]));
-    assert!(!view.state.contains_key(&0));
-    let SnowNode::Row { children } = view.bind_state() else {
-        unreachable!()
-    };
-    assert!(matches!(&children[0], SnowNode::Text{text,..} if text=="a"));
-    assert!(matches!(&children[2], SnowNode::Text{text,..} if text=="c"));
-    view.apply_update(&SnowUpdate::SetText {
-        id: 0,
-        text: "all".into(),
-    });
-    let SnowNode::Row { children } = view.bind_state() else {
-        unreachable!()
-    };
-    assert!(matches!(&children[0], SnowNode::Text{text,..} if text=="all"));
-    assert!(matches!(&children[1], SnowNode::Button{text,..} if text=="b"));
-    assert!(matches!(&children[2], SnowNode::Text{text,..} if text=="all"));
-}
-
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
-#[cfg_attr(not(target_arch = "wasm32"), test)]
-fn nested_column_and_box_roundtrip() {
-    use snow_ui::SnowNode;
-    let root = SnowNode::column(vec![SnowNode::box_(
-        123.5,
-        64.,
-        vec![SnowNode::text(7, "item")],
-    )]);
-    let SnowNode::Column { children } = SnowNode::from(Object::from(root)) else {
-        panic!("lost column")
-    };
-    assert!(
-        matches!(&children[0], SnowNode::Box{width,height,children} if *width==123.5 && *height==64. && children[0].find_text(7).is_some())
-    );
-}
-
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
-#[cfg_attr(not(target_arch = "wasm32"), test)]
-fn reconcile_follows_keys_and_uses_the_new_structure() {
-    use snow_ui::SnowNode as N;
-    let old = N::box_(
-        10.,
-        20.,
-        vec![
-            N::text(1, "edit"),
-            N::button(2, "pressed"),
-            N::text(3, "removed"),
-            N::button(4, "old"),
+fn reconcile_keeps_inputs_and_edits_in_the_new_order() {
+    use snow_ui::Element;
+    let input = TextInput::default().with_value("before");
+    let mut replacement = TextInput::default().with_value("default");
+    replacement.id = input.id;
+    let button = Button::new("save");
+    let mut world = World::new(Board {
+        children: vec![
+            input.clone().into(),
+            button.clone().into(),
+            "removed".into(),
         ],
-    );
-    let next = N::box_(
-        40.,
-        50.,
-        vec![
-            N::text(5, "new"),
-            N::button(2, "default"),
-            N::text(4, "changed type"),
-            N::text(1, "original"),
-        ],
-    );
-    let N::Box {
-        width,
-        height,
-        children,
-    } = old.reconcile(&next)
-    else {
+        ..default()
+    });
+    world.data.insert("count", 42usize);
+    input.value.set("draft".into());
+    world.set_button_text(Some(button.id), "edited");
+    world.reconcile(Board {
+        width: Size::Pixels(90.),
+        children: vec![button.into(), "added".into(), replacement.into()],
+        ..default()
+    });
+    assert_eq!(world.data.get::<usize>("count").unwrap().get(), 42);
+    let Object::Element(Element::Board(board)) = world.root else {
         unreachable!()
     };
-    assert_eq!((width, height, children.len()), (40., 50., 4));
-    assert!(matches!(&children[0], N::Text { id: 5, .. }));
-    assert!(matches!(&children[1],N::Button{text,..} if text=="pressed"));
-    assert!(matches!(&children[2],N::Text{text,..} if text=="changed type"));
-    assert!(matches!(&children[3],N::Text{text,..} if text=="edit"));
+    assert!(matches!(board.width, Size::Pixels(90.)));
+    assert_eq!(board.children.len(), 3);
+    assert!(
+        matches!(&board.children[0], Object::Element(Element::Button(b)) if b.text.as_ref()=="edited")
+    );
+    assert!(
+        matches!(&board.children[1], Object::Element(Element::Text(t)) if t.visible_text()=="added")
+    );
+    assert!(
+        matches!(&board.children[2], Object::Element(Element::TextInput(t)) if t.value.get()=="draft")
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn duplicate_sibling_ids_do_not_inherit_edits() {
+    use snow_ui::Element;
+    let label = Text {
+        text: "original".into(),
+        ..default()
+    };
+    let mut world = World::new(Row {
+        children: vec![label.clone().into()],
+        ..default()
+    });
+    world.set_text(Some(label.id), "edited");
+    world.reconcile(Row {
+        children: vec![label.clone().into(), label.into()],
+        ..default()
+    });
+    let Object::Element(Element::Row(row)) = world.root else {
+        unreachable!()
+    };
+    for child in row.children {
+        assert!(matches!(child, Object::Element(Element::Text(t)) if t.visible_text()=="original"));
+    }
+}
+
+fn sized_board() -> Board {
+    Board {
+        width: Size::Pixels(123.5),
+        height: Size::Pixels(64.),
+        ..default()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn pixel_dimensions_reach_native_renderer() {
+    use masonry::{layout::Length, properties::Dimensions};
+    let expected = Dimensions::width(Length::px(123.5)).with_height(Length::px(64.));
+    let widget = World::new(sized_board()).into_masonry_widget();
+    assert_eq!(widget.properties.get::<Dimensions>(), Some(&expected));
 }
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen_test]
 fn vertical_layout_and_pixel_dimensions_reach_the_dom() {
-    use snow_ui::SnowNode as N;
     let document = web_sys::window().unwrap().document().unwrap();
     let root = document.create_element("div").unwrap();
     root.set_id("snow-root");
     document.body().unwrap().append_child(&root).unwrap();
-    snow_ui::launch_root(N::column(vec![N::box_(123.5, 64., vec![])]));
+    snow_ui::launch(|| {
+        World::new(Board {
+            children: vec![sized_board().into()],
+            ..default()
+        })
+    });
     let column = root.first_element_child().unwrap();
     assert!(
         column
@@ -605,36 +551,4 @@ fn vertical_layout_and_pixel_dimensions_reach_the_dom() {
     assert_eq!(child.client_height(), 64);
     snow_ui::launch(World::default);
     root.remove();
-}
-
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
-#[cfg_attr(not(target_arch = "wasm32"), test)]
-fn reordered_inputs_keep_values_but_ambiguous_keys_use_fresh_content() {
-    use snow_ui::SnowNode as N;
-    let input = TextInput::default().with_value("original");
-    let mut replacement = TextInput::default().with_value("new");
-    replacement.id = input.id;
-    input.value.set("edited".into());
-    let old = N::column(vec![
-        N::from(Object::from(input)),
-        N::text(1, "old"),
-        N::text(2, "old"),
-    ]);
-    let next = N::column(vec![
-        N::text(1, "a"),
-        N::text(1, "b"),
-        N::from(Object::from(replacement)),
-        N::text(0, "anonymous"),
-    ]);
-    let N::Column { children } = old.reconcile(&next) else {
-        unreachable!()
-    };
-    assert!(matches!(&children[0],N::Text{text,..} if text=="a"));
-    assert!(matches!(&children[1],N::Text{text,..} if text=="b"));
-    let N::Widget(saved) = &children[2] else {
-        unreachable!()
-    };
-    assert!(
-        matches!(saved.as_ref(),Object::Element(snow_ui::Element::TextInput(field)) if field.value.get()=="edited")
-    );
 }

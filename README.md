@@ -69,30 +69,32 @@ Use `.clone()` when sharing an `EventBusHandle` because it no longer implements
 The desktop launcher still opens one window per event loop. The Web launcher
 mounts one document root and replaces it on the next launch.
 
-## Model state and layout
+## Building an application
 
-For apps mounted from a view or component, edit the instance through
-`app.instance_mut()`. The next `world()` or render reads the updated view
-and keeps the same application data. Values in `instance.state` override
-the corresponding model labels.
+`World` owns a single `Object` tree and shared application data. Use
+`Board` for a vertical group and `Row` for a horizontal group. Set the
+width and height of a board with `Size::Pixels` for fixed logical sizes.
 
-Use unique nonzero IDs for controls that need targeted updates. Anonymous
-text and button nodes with ID zero keep their own labels. A typed update
-with target zero broadcasts to controls of that type. During reconciliation,
-unique sibling IDs preserve state across moves. New and duplicate keys use
-the incoming values. Containers without keys match by position.
+```rust
+use snow_ui::prelude::*;
 
-A model column converts to a vertical `Board` with `Size::Content` on both
-axes. A model box uses `Size::Pixels` for width and height. Supply finite,
-nonnegative logical pixel values. Invalid dimensions use automatic sizing.
+snow_ui::launch(|| {
+    let save = Button::new("Save");
+    let id = save.id;
+    register_click_handler(id, || println!("Saved"));
+    let mut world = World::new(Board {
+        children: vec!["Document".into(), save.into()],
+        ..Default::default()
+    });
+    world.set_button_text(Some(id), "Save document");
+    world
+});
+```
 
-## Native button actions
-
-Pass the source ID and action from Masonry’s `on_action` callback to
-`adapter.dispatch_action(widget_id, &action)`. Use the adapter that built
-the displayed tree. Rebuilding replaces its button mappings. Unknown IDs,
-non-button actions, duplicate button targets and the reserved broadcast
-target zero return `None`.
+Use `snow_ui::launch(builder)` for the default application or
+`app_context.launch(builder)` for an isolated one. The separate model
+backend, adapter, numeric model IDs and launch aliases have been removed.
+Native callers can build a snapshot with `world.into_masonry_widget()`.
 
 ## Widget identity and rendering
 
@@ -101,7 +103,8 @@ target zero return `None`.
   shares its value. Use `..Switch::default()` in struct literals, set `active`
   for the initial branch, then use `switch_to` and `active_index` at runtime.
 - On desktop and Web, `State::set`, `State::update` and `Switch::switch_to`
-  schedule a refresh. Multiple pending writes share a refresh. A raw
+  schedule a refresh for affected bindings and branches. Writes to a state
+  with no subscribers skip scheduling. Multiple pending writes share a refresh. A raw
   `borrow_mut()` guard does not schedule one. Each label and input tracks the states
   it reads. A write reevaluates dependent bindings and only changed values
   reach the platform. Conditional bindings update their subscriptions on
@@ -115,16 +118,12 @@ target zero return `None`.
   window closes or a new Web launch replaces the world. Hiding a branch does
   not stop its application-level handlers. Use `IntervalTimer::stop` to stop
   a timer earlier.
-- Use `widget.id.update_id()` with `World::apply_update`. Nonzero model IDs
-  from `SnowNode` and `SnowComponent` survive conversion. Choose unique
-  update IDs within a world. Zero requests a recursive update of the given
-  control type. Click dispatch uses the widget's own `WidgetId`.
-
-`SnowComponent` now reexports `SnowNode`, and `SnowView` reexports
-`SnowComponentInstance`. Use `SnowView::new(component)` for the default
-instance ID. Use `SnowWorld::new(root)` or supply `data` in struct literals.
-When matching nodes, handle `SnowNode::Widget` for live controls such as
-text inputs and switches. Converting a world preserves its application data.
+- Use `world.set_text(Some(id), value)` or `world.set_button_text(Some(id), value)`
+  to edit the tree before mounting. Pass `None` to update every control of
+  that type, including inactive branches. For live labels use `Text::from_state`.
+- `world.reconcile(next_root)` retains application data and matches siblings
+  by unique `WidgetId`. Reuse existing IDs to retain input values, switch
+  selection and edited captions. Duplicate IDs use incoming values.
 
 ## Text ownership and async callbacks
 
@@ -513,11 +512,20 @@ These benchmarks do not need a display or GPU.
 
 ```sh
 cargo bench -p snow-ui --bench updates
+cargo bench -p snow-ui --features bench-internals --bench reactive
 cargo bench -p snow-ui-flake --bench painting
 ```
 
-At 64 and 1,024 nodes, `updates` measures a last-button lookup and write,
-runtime message dispatch, and selection shared between switch clones.
+The `reactive` suite uses the production binding tracker and a headless
+renderer. It measures one changed label among 10,000, a state shared by
+1,000 labels, 1,000 writes before a refresh, an unobserved write plus
+an empty refresh, reversal of 10,000 keyed nodes, and four applications
+updating concurrently. Each concurrent iteration covers one update and
+refresh per application. The `bench-internals` feature exposes the fixture
+only for native benchmarks.
+
+At 64 and 1,024 nodes, `updates` measures a targeted button update,
+a label broadcast, and selection shared between switch clones.
 `painting` measures CPU frame preparation for a full repaint, one isolated
 damaged node, and an idle frame. It excludes GPU submission and presentation.
 Fixture setup and initial damage draining happen outside the timed loops.

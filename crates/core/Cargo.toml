@@ -76,3 +76,11 @@ criterion = { workspace = true }
 [[bench]]
 name = "updates"
 harness = false
+
+[features]
+bench-internals = []
+
+[[bench]]
+name = "reactive"
+harness = false
+required-features = ["bench-internals"]

@@ -40,7 +40,9 @@ jobs:
         run: cargo test --workspace
 
       - name: Check benchmark fixtures
-        run: cargo test -p snow-ui -p snow-ui-flake --bench updates --bench painting
+        run: |
+          cargo test -p snow-ui -p snow-ui-flake --bench updates --bench painting
+          cargo test -p snow-ui --features bench-internals --bench reactive
 
   browser:
     runs-on: ubuntu-latest

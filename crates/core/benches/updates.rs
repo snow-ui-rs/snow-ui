@@ -1,30 +1,29 @@
-//! CPU cost of model lookup, update dispatch and switch selection.
+//! CPU cost of targeted and broadcast updates and switch selection.
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use snow_ui::{SnowMessage, SnowNode, SnowRuntime, SnowWorld, Switch, Text};
+use snow_ui::{Board, Button, Object, Switch, Text, World};
 use std::hint::black_box;
 
 fn updates(c: &mut Criterion) {
     let mut group = c.benchmark_group("updates");
     for size in [64_u64, 1024] {
-        let mut children: Vec<_> = (1..size).map(|id| SnowNode::text(id, "label")).collect();
-        children.push(SnowNode::button(size, "button"));
-        let mut root = SnowNode::column(children);
-        assert!(root.update_by_id(size, "ready"));
-        group.bench_function(BenchmarkId::new("last_button", size), |b| {
-            b.iter(|| root.update_by_id(black_box(size), "updated"))
+        let mut children: Vec<Object> = (1..size).map(|_| "label".into()).collect();
+        let button = Button::new("button");
+        let id = button.id;
+        children.push(button.into());
+        let mut world = World::new(Board {
+            children,
+            ..Default::default()
         });
-
-        let mut runtime = SnowRuntime::new();
-        runtime.mount(SnowWorld::new(root));
-        let mut count = 0;
-        group.bench_function(BenchmarkId::new("dispatch", size), |b| {
+        group.bench_function(BenchmarkId::new("last_button", size), |b| {
             b.iter(|| {
-                count += 1;
-                runtime.dispatch(&SnowMessage::ButtonClicked {
-                    button_id: size,
-                    count,
-                });
-                black_box(runtime.world());
+                world.set_button_text(Some(black_box(id)), "updated");
+                black_box(&world);
+            })
+        });
+        group.bench_function(BenchmarkId::new("broadcast_labels", size), |b| {
+            b.iter(|| {
+                world.set_text(None, "updated");
+                black_box(&world);
             })
         });
 

@@ -1,10 +1,3 @@
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::core::NewWidget;
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::layout::Length;
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::widgets::{Flex, Label, SizedBox, TextInput as MasonryTextInput};
-
 use crate::elements::Element;
 use crate::object::Object;
 use crate::types::WidgetId;
@@ -42,20 +35,6 @@ impl TextInput {
         self.value.set(value.clone());
         self.initial_value = value;
         self
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn into_masonry_widget(&self) -> NewWidget<Flex> {
-        let mut row = Flex::row();
-        if !self.label.is_empty() {
-            row = row.with_fixed(NewWidget::new(Label::new(self.label)));
-        }
-        let input_width = self.name.chars().count() as f64 * 12.0 + 24.0;
-        let input = MasonryTextInput::new(&self.value.get()).with_placeholder(self.name);
-        row = row.with_fixed(NewWidget::new(
-            SizedBox::new(NewWidget::new(input)).width(Length::const_px(input_width)),
-        ));
-        NewWidget::new(row)
     }
 }
 

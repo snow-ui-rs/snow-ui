@@ -1,8 +1,3 @@
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::core::NewWidget;
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::widgets::{Flex, Label};
-
 use crate::elements::Element;
 use crate::state::State;
 use crate::types::WidgetId;
@@ -57,14 +52,6 @@ impl Text {
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into().into();
         self.state = None;
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn into_masonry_widget(&self) -> NewWidget<Flex> {
-        let mut column = Flex::column();
-        let visible_text = self.visible_text();
-        column = column.with_fixed(NewWidget::new(Label::new(visible_text.as_str())));
-        NewWidget::new(column)
     }
 }
 

@@ -1,8 +1,3 @@
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::core::NewWidget;
-#[cfg(not(target_arch = "wasm32"))]
-use masonry::widgets::Flex;
-
 use crate::elements::Element;
 use crate::object::Object;
 use crate::types::WidgetId;
@@ -51,18 +46,6 @@ impl Switch {
             .get()
             .map_or(self.active, |index| index.load(Ordering::Relaxed))
             .min(self.children.len().saturating_sub(1))
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn into_masonry_widget(&self) -> NewWidget<Flex> {
-        let mut column = Flex::column();
-        if let Some(child) = self.children.get(
-            self.active_index()
-                .min(self.children.len().saturating_sub(1)),
-        ) {
-            column = crate::object::add_masonry_child(column, child, child.into_masonry_widget());
-        }
-        NewWidget::new(column)
     }
 }
 
