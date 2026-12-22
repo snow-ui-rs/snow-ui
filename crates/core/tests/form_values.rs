@@ -61,13 +61,15 @@ fn submit_handler_observes_values_updated_after_form_conversion() {
         ..Form::default()
     };
 
-    let _object = form.clone().into_object();
+    let world = World::new(form);
+    let Object::Element(snow_ui::Element::Form(form)) = world.root else {
+        unreachable!()
+    };
     field.value.set("snow-user".to_owned());
     let timeout = std::time::Duration::from_secs(3);
     let (returned, signal) = mpsc::channel();
-    let id = form.submit_button.id;
     std::thread::spawn(move || {
-        trigger_click_handler(id);
+        form.submit();
         returned.send(()).unwrap();
     });
     signal
@@ -92,10 +94,41 @@ fn reset_button_restores_initial_values() {
         children: vec![field.clone().into()],
         ..Form::default()
     };
-    let _object = form.clone().into_object();
+    let world = World::new(form);
+    let Object::Element(snow_ui::Element::Form(form)) = world.root else {
+        unreachable!()
+    };
 
     field.value.set("edited".to_owned());
-    trigger_click_handler(form.reset_button.id);
+    form.reset_values();
 
     assert_eq!(field.value.get(), "starter");
+}
+
+#[test]
+fn password_debug_redacts_initial_and_live_values() {
+    let field = TextInput {
+        r#type: "Password",
+        ..Default::default()
+    }
+    .with_value("initial-secret");
+    field.value.set("current-secret".into());
+    let debug = format!("{:?}", sample_form(field));
+    assert!(!debug.contains("initial-secret"));
+    assert!(!debug.contains("current-secret"));
+}
+
+#[test]
+fn converting_a_form_does_not_register_or_retain_callbacks() {
+    let token = Arc::new(());
+    let weak = Arc::downgrade(&token);
+    let world = World::new(Form {
+        submit_handler: Arc::new(move |_: &Form| {
+            let _ = &token;
+            async {}
+        }),
+        ..Default::default()
+    });
+    drop(world);
+    assert!(weak.upgrade().is_none());
 }

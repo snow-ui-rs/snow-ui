@@ -552,3 +552,73 @@ fn vertical_layout_and_pixel_dimensions_reach_the_dom() {
     snow_ui::launch(World::default);
     root.remove();
 }
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test]
+async fn mounted_password_form_submits_visible_values_and_resets_live_state() {
+    use std::sync::{Arc, Mutex};
+    use wasm_bindgen::JsCast;
+    use web_sys::{Event, HtmlInputElement};
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    root.set_id("snow-root");
+    document.body().unwrap().append_child(&root).unwrap();
+    let old = TextInput {
+        r#type: "password",
+        ..default()
+    }
+    .with_value("old");
+    let mut world = World::new(Form {
+        children: vec![old.clone().into()],
+        ..default()
+    });
+    old.value.set("edit".into());
+    let field = TextInput {
+        id: old.id,
+        r#type: "password",
+        max_len: 4,
+        ..default()
+    }
+    .with_value("init");
+    let (tx, rx) = futures::channel::oneshot::channel();
+    let tx = Mutex::new(Some(tx));
+    world.reconcile(Form {
+        children: vec![field.into()],
+        submit_handler: Arc::new(move |form: &Form| {
+            tx.lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .send(form.values())
+                .unwrap();
+            async {}
+        }),
+        ..default()
+    });
+    snow_ui::launch(|| world);
+    let input = root
+        .query_selector("input")
+        .unwrap()
+        .unwrap()
+        .dyn_into::<HtmlInputElement>()
+        .unwrap();
+    assert_eq!(input.type_(), "password");
+    assert_eq!(input.max_length(), 4);
+    assert!(!input.has_attribute("value"));
+    assert_eq!(input.value(), "edit");
+    input.set_value("雪😀ab");
+    input.dispatch_event(&Event::new("input").unwrap()).unwrap();
+    assert_eq!(input.value(), "雪😀a");
+    for selector in ["button:first-child", "button:last-child"] {
+        root.query_selector(selector)
+            .unwrap()
+            .unwrap()
+            .dispatch_event(&Event::new("click").unwrap())
+            .unwrap();
+    }
+    assert_eq!(rx.await.unwrap()[0].1, "雪😀a");
+    assert_eq!(old.value.get(), "init");
+    assert_eq!(input.value(), "init");
+    snow_ui::launch(World::default);
+    root.remove();
+}

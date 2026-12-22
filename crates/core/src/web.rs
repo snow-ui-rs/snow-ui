@@ -8,7 +8,7 @@ use web_sys::{Document, Element, Event, HtmlInputElement};
 use crate::elements::Element as UiElement;
 use crate::object::{Object, World};
 
-use crate::mount::{Binding, Platform, Region, Render};
+use crate::mount::{Binding, Click, Platform, Region, Render};
 
 #[derive(Default)]
 struct Web {
@@ -117,10 +117,10 @@ pub(crate) fn request_render_refresh() {
 }
 
 // Finish the browser callback before a refresh can unmount its listener.
-fn click(id: crate::WidgetId) {
+fn click(action: &Click) {
     if let Some(mount) = MOUNT.with_borrow(Clone::clone) {
         mount.app.enter(|| {
-            crate::trigger_click_handler(id);
+            action.dispatch();
             request_render_refresh();
         });
     }
@@ -282,7 +282,8 @@ fn render_element(document: &Document, element: &UiElement, region: &mut Region<
             let button_element = element_with_text(document, "button", &button.text);
             set_widget_id(&button_element, button.id);
             let widget_id = button.id;
-            let callback = Closure::<dyn FnMut(Event)>::new(move |_| click(widget_id));
+            let callback =
+                Closure::<dyn FnMut(Event)>::new(move |_| click(&Click::Button(widget_id)));
             listen(region, &button_element, "click", callback);
             button_element
         }
@@ -304,9 +305,9 @@ fn render_element(document: &Document, element: &UiElement, region: &mut Region<
             submit
                 .set_attribute("type", "button")
                 .expect("failed to set Snow UI submit button type");
-            let submit_id = form.submit_button.id;
+            let (submit_action, reset_action) = Click::form(form);
             let submit_callback = Closure::<dyn FnMut(Event)>::new(move |_| {
-                click(submit_id);
+                click(&submit_action);
             });
             listen(region, &submit, "click", submit_callback);
             buttons
@@ -321,9 +322,8 @@ fn render_element(document: &Document, element: &UiElement, region: &mut Region<
             reset
                 .set_attribute("value", &form.reset_button.text)
                 .expect("failed to set Snow UI reset button value");
-            let reset_id = form.reset_button.id;
             let reset_callback = Closure::<dyn FnMut(Event)>::new(move |_| {
-                click(reset_id);
+                click(&reset_action);
             });
             listen(region, &reset, "click", reset_callback);
             buttons
@@ -359,14 +359,17 @@ fn render_element(document: &Document, element: &UiElement, region: &mut Region<
                     .set_attribute("maxlength", &input.max_len.to_string())
                     .expect("failed to set Snow UI input length");
             }
-            input_element
-                .set_attribute("value", &input.initial_value)
-                .expect("failed to set Snow UI initial input value");
+            if !input.is_password() {
+                input_element
+                    .set_attribute("value", &input.initial_value)
+                    .expect("failed to set Snow UI initial input value");
+            }
             let html_input: HtmlInputElement = input_element
                 .clone()
                 .dyn_into()
                 .expect("Snow UI input should be an HtmlInputElement");
             html_input.set_value(region.bind_input(html_input.clone(), &input.value));
+            let max_len = input.max_len;
             let input_callback = Closure::<dyn FnMut(Event)>::new(move |_| {
                 let Some(mount) = MOUNT.with_borrow(Clone::clone) else {
                     return;
@@ -377,7 +380,9 @@ fn render_element(document: &Document, element: &UiElement, region: &mut Region<
                             .inputs
                             .iter_mut()
                             .find(|binding| binding.handle == html_input)?;
-                        binding.edit(html_input.value());
+                        if let Some(corrected) = binding.edit(html_input.value(), max_len) {
+                            html_input.set_value(corrected);
+                        }
                         Some(())
                     });
                 });

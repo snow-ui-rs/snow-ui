@@ -83,6 +83,19 @@ impl std::fmt::Debug for Form {
 }
 
 impl Form {
+    /// Capture the visible values now and run the submission asynchronously.
+    pub fn submit(&self) {
+        let snapshot = self.submission_snapshot();
+        crate::runtime::spawn_callback(move || async move {
+            // Errors may contain credentials or server responses.
+            if snapshot.submit_handler.call_box(&snapshot).await.is_err() {
+                tracing::warn!(form_id = snapshot.id.get(), "form submission failed");
+            } else {
+                tracing::debug!(form_id = snapshot.id.get(), "form submission completed");
+            }
+        });
+    }
+
     // Cloning a widget normally shares its live state. Freeze inputs and
     // branch selection before returning control to the event loop.
     fn submission_snapshot(&self) -> Self {
@@ -174,7 +187,7 @@ impl Form {
         Ok(serde_json::json!({ "fields": fields }).to_string())
     }
 
-    /// Restore all fields in this form to their configured initial values.
+    /// Restore visible fields in this form to their configured initial values.
     pub fn reset_values(&self) {
         fn reset(obj: &Object) {
             match obj {
@@ -223,22 +236,6 @@ impl From<Form> for Element {
 
 impl IntoObject for Form {
     fn into_object(self) -> Object {
-        let submit_id = self.submit_button.id;
-        let form = self.clone();
-        crate::register_click_handler(submit_id, move || {
-            let snapshot = form.submission_snapshot();
-            crate::runtime::spawn_callback(move || async move {
-                // Handler errors can contain submitted credentials or server responses.
-                if snapshot.submit_handler.call_box(&snapshot).await.is_err() {
-                    tracing::warn!(form_id = snapshot.id.get(), "form submission failed");
-                } else {
-                    tracing::debug!(form_id = snapshot.id.get(), "form submission completed");
-                }
-            });
-        });
-        let reset_id = self.reset_button.id;
-        let reset_form = self.clone();
-        crate::register_click_handler(reset_id, move || reset_form.reset_values());
         Object::from(Element::from(self))
     }
 }

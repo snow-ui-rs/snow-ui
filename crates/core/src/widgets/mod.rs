@@ -8,7 +8,7 @@ mod row;
 mod switch;
 mod text;
 mod text_clock;
-mod text_input;
+pub(crate) mod text_input;
 
 pub use board::Board;
 pub use button::Button;

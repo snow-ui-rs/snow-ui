@@ -125,6 +125,23 @@ Native callers can build a snapshot with `world.into_masonry_widget()`.
   by unique `WidgetId`. Reuse existing IDs to retain input values, switch
   selection and edited captions. Duplicate IDs use incoming values.
 
+## Form actions and input limits
+
+Submit and reset buttons bind to the mounted form. Converting a form to an
+object does not register global callbacks. To act on a form from code, call
+`form.submit()` or `form.reset_values()` on the current instance. Submission
+captures the current field values and branch selection before asynchronous
+work begins.
+
+Use `r#type: "password"` to mask a field. The desktop editor draws dots,
+accepts keyboard input, paste and committed IME text, and disables copying
+and cutting. Its accessibility value and the field's debug representation
+hide the password. `Form::values()` and `Form::to_json()` include the actual
+input for submission. Keep these results out of logs.
+
+`max_len` limits user edits in UTF-16 code units on both platforms. Zero
+means unlimited. Programmatic writes to `State` bypass the input limit.
+
 ## Text ownership and async callbacks
 
 `Text.text` and `Button.text` use `Arc<str>`. Clones share the current label

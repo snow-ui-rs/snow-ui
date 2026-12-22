@@ -3,6 +3,30 @@
 use crate::dependency::{Dirty, Subscription, Target};
 use crate::{Object, State, Switch, Text, TextClock};
 
+/// Form controls keep the state handles from the mounted tree. Dropping a
+/// branch releases its actions without affecting buttons in other regions.
+#[derive(Clone)]
+pub(crate) enum Click {
+    Button(crate::WidgetId),
+    Submit(std::sync::Arc<crate::Form>),
+    Reset(std::sync::Arc<crate::Form>),
+}
+
+impl Click {
+    pub fn form(form: &crate::Form) -> (Self, Self) {
+        let form = std::sync::Arc::new(form.clone());
+        (Self::Submit(form.clone()), Self::Reset(form))
+    }
+
+    pub fn dispatch(&self) {
+        match self {
+            Self::Button(id) => crate::trigger_click_handler(*id),
+            Self::Submit(form) => form.submit(),
+            Self::Reset(form) => form.reset_values(),
+        }
+    }
+}
+
 pub(crate) trait Platform: Default + Sized {
     type Slot;
     type Label;
@@ -52,9 +76,34 @@ impl<H, S> Binding<H, S> {
 }
 
 impl<H> Binding<H, State<String>> {
-    pub fn edit(&mut self, value: String) {
-        self.source.set(value.clone());
-        self.value = value;
+    /// Clip the inserted portion, preserving the suffix after the edit.
+    /// Return the corrected display value only when the platform needs it.
+    pub fn edit(&mut self, mut value: String, max_len: u32) -> Option<&str> {
+        use crate::widgets::text_input::limited;
+        let overflow = limited(&value, max_len).len() != value.len();
+        if overflow {
+            let suffix: usize = self
+                .value
+                .chars()
+                .rev()
+                .zip(value.chars().rev())
+                .take_while(|(left, right)| left == right)
+                .map(|(ch, _)| ch.len_utf8())
+                .sum();
+            let end = value.len() - suffix;
+            let used = value[end..].encode_utf16().count();
+            if used >= max_len as usize {
+                value = limited(&value[end..], max_len).to_owned();
+            } else {
+                let keep = limited(&value[..end], max_len - used as u32).len();
+                value.replace_range(keep..end, "");
+            }
+        }
+        if self.value != value || self.source.get() != value {
+            self.source.set(value.clone());
+            self.value = value;
+        }
+        overflow.then_some(self.value.as_str())
     }
 }
 
@@ -227,9 +276,14 @@ mod tests {
                 test_font: None,
             },
         );
-        let sibling = region.inputs[0].handle;
+        let crate::object::Field::Plain(sibling, _) = region.inputs[0].handle else {
+            unreachable!()
+        };
         let id = renderer.get_widget_with_tag(sibling).unwrap().id();
-        let first = region.branches[0].child.inputs[0].handle;
+        let crate::object::Field::Plain(first, _) = region.branches[0].child.inputs[0].handle
+        else {
+            unreachable!()
+        };
         assert!(renderer.get_widget_with_tag(first).is_some());
         pages.switch_to(1);
         region.refresh(&mut renderer);
@@ -240,7 +294,10 @@ mod tests {
         pages.switch_to(0);
         region.refresh(&mut renderer);
         assert!(!region.has_clocks());
-        let current = region.branches[0].child.inputs[0].handle;
+        let crate::object::Field::Plain(current, _) = region.branches[0].child.inputs[0].handle
+        else {
+            unreachable!()
+        };
         assert_eq!(
             renderer
                 .get_widget_with_tag(current)
@@ -335,5 +392,22 @@ mod dependency_tests {
         drop(region);
         b.set("unmounted".into());
         assert!(old_queue.lock().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    #[test]
+    fn user_edits_respect_utf16_limits_without_discarding_the_suffix() {
+        let state = State::new(String::from("ab"));
+        let mut binding = Binding::new((), state.clone(), state.get());
+        assert_eq!(binding.edit("a😀雪b".into(), 4), Some("a😀b"));
+        assert_eq!(state.get(), "a😀b");
+        assert_eq!(binding.edit("a😀b!".into(), 4), Some("a😀b"));
+        assert_eq!(binding.edit("a😀b!".into(), 0), None);
+        assert_eq!(state.get(), "a😀b!");
+        assert_eq!(binding.edit("雪😀".into(), 2), Some("雪"));
     }
 }

@@ -1,6 +1,8 @@
 //! Object trees, world state and targeted updates.
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+#[cfg(not(target_arch = "wasm32"))]
+mod password;
 use crate::elements::{Element, Text, TextClock};
 use crate::layout::{Board, Card, Row};
 use crate::traits::IntoObject;
@@ -8,7 +10,7 @@ use crate::widgets::Girl;
 #[cfg(not(target_arch = "wasm32"))]
 use masonry::{core::NewWidget, widgets::Flex};
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::Native;
+pub(crate) use native::{Field, Native};
 
 #[derive(Clone)]
 pub enum Object {

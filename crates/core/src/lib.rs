@@ -292,21 +292,33 @@ fn run_masonry_window(world: World) {
             if let Some(TextAction::Changed(value) | TextAction::Entered(value)) =
                 action.downcast_ref::<TextAction>()
             {
+                use crate::mount::Render;
+                use crate::object::Field;
+                let renderer = ctx.render_root(window_id);
                 self.region.find(&mut |region| {
-                    let input = region.inputs.iter_mut().find(|input| {
-                        ctx.render_root(window_id)
-                            .get_widget_with_tag(input.handle)
+                    for input in &mut region.inputs {
+                        let Field::Plain(tag, max_len) = input.handle else {
+                            continue;
+                        };
+                        if renderer
+                            .get_widget_with_tag(tag)
                             .is_some_and(|widget| widget.id() == widget_id)
-                    })?;
-                    input.edit(value.clone());
-                    Some(())
+                        {
+                            let handle = input.handle;
+                            if let Some(corrected) = input.edit(value.clone(), max_len) {
+                                renderer.input(&handle, corrected);
+                            }
+                            return Some(());
+                        }
+                    }
+                    None
                 });
             } else if action.is::<ButtonPress>() {
                 let id = self
                     .region
                     .find(&mut |region| region.platform.click_target(widget_id));
-                if let Some(id) = id {
-                    crate::trigger_click_handler(id);
+                if let Some(click) = id {
+                    click.dispatch();
                     request_render_refresh_for_active_window();
                 }
             }
