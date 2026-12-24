@@ -1,10 +1,7 @@
 use crate::elements::Element;
 use crate::object::Object;
 use crate::types::WidgetId;
-use std::sync::{
-    Arc, OnceLock,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone)]
 pub struct Switch {
@@ -13,7 +10,7 @@ pub struct Switch {
     /// Initial branch. Use switch_to after construction to update all clones.
     pub active: usize,
     #[doc(hidden)]
-    pub selection: Arc<OnceLock<AtomicUsize>>,
+    pub selection: Arc<Mutex<Option<(WidgetId, usize)>>>,
 }
 
 impl Default for Switch {
@@ -29,23 +26,53 @@ impl Default for Switch {
 
 impl Switch {
     pub fn switch_to(&mut self, idx: usize) {
-        let active = if self.children.is_empty() {
-            0
-        } else {
-            idx.min(self.children.len() - 1)
-        };
-        self.active = active;
-        self.selection
-            .get_or_init(|| AtomicUsize::new(active))
-            .store(active, Ordering::Relaxed);
+        self.active = idx.min(self.children.len().saturating_sub(1));
+        *self.selection.lock().unwrap() = self.key_at(self.active);
         crate::request_render_refresh_for_active_window();
     }
 
+    fn key_at(&self, index: usize) -> Option<(WidgetId, usize)> {
+        self.children.get(index).map(|page| (page.id(), index))
+    }
+
+    fn resolve(&self, selection: Option<(WidgetId, usize)>) -> usize {
+        let Some((id, index)) = selection else {
+            return self.active.min(self.children.len().saturating_sub(1));
+        };
+        if self.key_at(index) == selection {
+            return index;
+        }
+        self.unique_index(id)
+            .unwrap_or_else(|| index.min(self.children.len().saturating_sub(1)))
+    }
+
+    fn unique_index(&self, id: WidgetId) -> Option<usize> {
+        let mut matches = self
+            .children
+            .iter()
+            .enumerate()
+            .filter_map(|(index, page)| (page.id() == id).then_some(index));
+        let index = matches.next()?;
+        matches.next().is_none().then_some(index)
+    }
+
     pub fn active_index(&self) -> usize {
-        self.selection
-            .get()
-            .map_or(self.active, |index| index.load(Ordering::Relaxed))
-            .min(self.children.len().saturating_sub(1))
+        self.resolve(*self.selection.lock().unwrap())
+    }
+
+    /// Keep clones with different page orders linked by identity. If the page
+    /// disappeared or was ambiguous, select the nearest valid old position.
+    pub(crate) fn restore_selection(&mut self, old: &Self) {
+        self.selection = old.selection.clone();
+        let mut shared = self.selection.lock().unwrap();
+        let index = old.resolve(*shared);
+        self.active = old
+            .children
+            .get(index)
+            .filter(|page| old.unique_index(page.id()).is_some())
+            .and_then(|page| self.unique_index(page.id()))
+            .unwrap_or_else(|| index.min(self.children.len().saturating_sub(1)));
+        *shared = self.key_at(self.active);
     }
 }
 

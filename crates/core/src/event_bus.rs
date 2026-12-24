@@ -6,7 +6,13 @@ type ErasedMessage = std::sync::Arc<dyn std::any::Any + Send + Sync>;
 type ErasedHandlerList = Vec<std::sync::Arc<dyn ErasedHandler>>;
 type HandlerRegistry = std::collections::HashMap<std::any::TypeId, ErasedHandlerList>;
 type SharedHandlerRegistry = std::sync::Arc<std::sync::Mutex<HandlerRegistry>>;
-type MessageSender = futures::channel::mpsc::UnboundedSender<()>;
+const SUBSCRIBER_CAPACITY: usize = 256;
+
+#[derive(Clone)]
+struct MessageSender {
+    tx: tokio::sync::mpsc::Sender<()>,
+    missed: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
 type SubscriberRegistry = std::collections::HashMap<std::any::TypeId, Vec<MessageSender>>;
 
 /// An async-capable event bus used by examples to send and subscribe to typed messages.
@@ -42,7 +48,9 @@ impl EventBus {
             "dispatching message"
         );
         for tx in subscribers {
-            let _ = tx.unbounded_send(());
+            if let Err(tokio::sync::mpsc::error::TrySendError::Full(_)) = tx.tx.try_send(()) {
+                tx.missed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         // Snapshot registrations at send time. User code runs outside both registries.
         let handlers = self
@@ -60,13 +68,19 @@ impl EventBus {
     /// Subscribe to messages of type `T`.
     /// Returns a receiver which yields notifications when messages of that type arrive.
     pub fn subscribe<T: Message + Send + Sync>(&self) -> EventBusReceiver<T> {
-        let (tx, rx) = futures::channel::mpsc::unbounded();
+        let (tx, rx) = tokio::sync::mpsc::channel(SUBSCRIBER_CAPACITY);
+        let subscriber = MessageSender {
+            tx,
+            missed: Default::default(),
+        };
+        let missed = subscriber.missed.clone();
         let mut guard = self.inner.lock().unwrap();
         guard
             .entry(std::any::TypeId::of::<T>())
             .or_default()
-            .push(tx);
+            .push(subscriber);
         EventBusReceiver {
+            missed,
             key: std::any::TypeId::of::<T>(),
             registry: std::sync::Arc::downgrade(&self.inner),
             rx,
@@ -118,7 +132,8 @@ impl Default for EventBus {
 pub struct EventBusReceiver<T> {
     key: std::any::TypeId,
     registry: std::sync::Weak<std::sync::Mutex<SubscriberRegistry>>,
-    rx: futures::channel::mpsc::UnboundedReceiver<()>,
+    rx: tokio::sync::mpsc::Receiver<()>,
+    missed: std::sync::Arc<std::sync::atomic::AtomicU64>,
     _marker: std::marker::PhantomData<T>,
 }
 
@@ -128,7 +143,7 @@ impl<T> Drop for EventBusReceiver<T> {
             let mut registry = registry.lock().unwrap_or_else(|e| e.into_inner());
             let key = self.key;
             if let Some(senders) = registry.get_mut(&key) {
-                senders.retain(|tx| !tx.is_connected_to(&self.rx));
+                senders.retain(|sender| !std::sync::Arc::ptr_eq(&sender.missed, &self.missed));
                 if senders.is_empty() {
                     registry.remove(&key);
                 }
@@ -142,8 +157,9 @@ pub struct EventBusRecvError;
 
 impl<T: Message + Send + Sync> EventBusReceiver<T> {
     fn closed() -> Self {
-        let (_, rx) = futures::channel::mpsc::unbounded();
+        let (_, rx) = tokio::sync::mpsc::channel(1);
         Self {
+            missed: Default::default(),
             key: std::any::TypeId::of::<T>(),
             registry: std::sync::Weak::new(),
             rx,
@@ -151,11 +167,15 @@ impl<T: Message + Send + Sync> EventBusReceiver<T> {
         }
     }
 
+    /// Total notifications discarded because this receiver was full.
+    pub fn missed(&self) -> u64 {
+        self.missed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Wait for the next message of type `T`.
     /// Returns `Ok(())` when a message arrives, or `Err(EventBusRecvError)` if the sender closed.
     pub async fn recv(&mut self) -> Result<(), EventBusRecvError> {
-        use futures::StreamExt;
-        if self.rx.next().await.is_some() {
+        if self.rx.recv().await.is_some() {
             Ok(())
         } else {
             Err(EventBusRecvError)
@@ -184,8 +204,13 @@ where
     T: Message + 'static + Send + Sync,
 {
     fn enqueue(&self, msg: ErasedMessage) {
+        // The job owns a strong reference, so this address stays unique until completion.
+        let source = crate::runtime::Source::Handler(std::sync::Arc::as_ptr(&self.h) as usize);
+        let Some(job) = crate::runtime::Callback::reserve(source) else {
+            return;
+        };
         let handler = self.h.clone();
-        crate::runtime::spawn_callback(move || async move {
+        job.spawn(move || async move {
             if let Some(message) = msg.downcast_ref::<T>() {
                 let mut context = MessageContext::default();
                 handler.lock().await.handle(message, &mut context).await;

@@ -8,6 +8,7 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Services {
     pub bus: crate::EventBus,
+    pub budget: Mutex<crate::runtime::Budget>,
     pub clicks: Mutex<crate::ClickHandlerList>,
     #[cfg(not(target_arch = "wasm32"))]
     pub window: Mutex<Option<WindowTarget>>,
@@ -31,6 +32,17 @@ thread_local! {
 impl AppContext {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Set the maximum outstanding callbacks per button, form or handler
+    /// instance. Existing jobs finish normally. One skips repeats while busy.
+    pub fn set_callback_limit(&self, limit: std::num::NonZeroUsize) {
+        self.0.budget.lock().unwrap().limit = limit.get();
+    }
+
+    /// Total callbacks refused by per-source or shared queue limits.
+    pub fn rejected_callbacks(&self) -> u64 {
+        self.0.budget.lock().unwrap().rejected
     }
 
     /// Outside an explicit scope the convenience functions share a default application.
@@ -93,7 +105,11 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let (result, callback) = mpsc::channel();
         let timer = app.enter(|| {
-            crate::runtime::spawn_callback(move || async move {
+            crate::runtime::Callback::reserve(crate::runtime::Source::Button(
+                crate::WidgetId::new(),
+            ))
+            .unwrap()
+            .spawn(move || async move {
                 tokio::task::yield_now().await;
                 result.send(AppContext::current()).unwrap();
             });

@@ -124,6 +124,10 @@ Native callers can build a snapshot with `world.into_masonry_widget()`.
 - `world.reconcile(next_root)` retains application data and matches siblings
   by unique `WidgetId`. Reuse existing IDs to retain input values, switch
   selection and edited captions. Duplicate IDs use incoming values.
+  Reordering pages preserves the selected page by its unique ID, including
+  across clones with different orders. A removed or ambiguous page falls
+  back to its previous position, clamped to the new list. Empty switches
+  report index zero.
 
 ## Form actions and input limits
 
@@ -161,6 +165,31 @@ returns before completion. Clicks on one button are serialized. Keep
 callbacks asynchronous so other tasks can make progress. Form submissions
 capture input values and branch selection at click time. Form reset and
 callbacks registered directly with `register_click_handler` run synchronously.
+
+## Callback capacity
+
+Generated button clicks, form submissions and message handlers share a
+bounded executor on each platform. Up to 32 callbacks run concurrently and
+256 more can wait. Each application permits eight outstanding callbacks per
+button, form or handler instance by default. This includes tasks waiting for
+the same handler lock. Set the per-source limit to one to skip repeats while
+a callback is busy.
+
+```rust
+use snow_ui::AppContext;
+use std::num::NonZeroUsize;
+
+let app = AppContext::new();
+app.set_callback_limit(NonZeroUsize::MIN);
+```
+
+When a limit is reached, dispatch drops the newest callback without waiting.
+Existing work continues. Check `app.rejected_callbacks()` for the cumulative
+count. A message may reach some handlers while others are at capacity.
+Each subscription independently buffers 256 notifications. A full receiver
+drops new notifications and counts them in `receiver.missed()`. Avoid relying
+on these notifications for guaranteed delivery. Long-running callbacks
+should yield and avoid waiting for work queued behind them.
 
 ## Example: A lovely girl
 

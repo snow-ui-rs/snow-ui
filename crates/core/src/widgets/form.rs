@@ -85,8 +85,12 @@ impl std::fmt::Debug for Form {
 impl Form {
     /// Capture the visible values now and run the submission asynchronously.
     pub fn submit(&self) {
+        let Some(job) = crate::runtime::Callback::reserve(crate::runtime::Source::Form(self.id))
+        else {
+            return;
+        };
         let snapshot = self.submission_snapshot();
-        crate::runtime::spawn_callback(move || async move {
+        job.spawn(move || async move {
             // Errors may contain credentials or server responses.
             if snapshot.submit_handler.call_box(&snapshot).await.is_err() {
                 tracing::warn!(form_id = snapshot.id.get(), "form submission failed");

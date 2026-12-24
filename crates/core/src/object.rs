@@ -119,8 +119,7 @@ impl Object {
             }
             (Element::Switch(a), Element::Switch(b)) => {
                 if same {
-                    a.active = b.active_index();
-                    a.selection = b.selection.clone();
+                    a.restore_selection(b);
                 }
                 (&mut a.children, &b.children)
             }

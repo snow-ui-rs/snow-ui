@@ -160,8 +160,11 @@ pub fn register_button_handler<T: ClickHandler + Send + 'static>(id: WidgetId, h
     // continue to run while this handler is waiting for an async operation.
     let handler = std::sync::Arc::new(tokio::sync::Mutex::new(handler));
     register_click_handler(id, move || {
+        let Some(job) = runtime::Callback::reserve(runtime::Source::Button(id)) else {
+            return;
+        };
         let handler = handler.clone();
-        runtime::spawn_callback(move || async move {
+        job.spawn(move || async move {
             handler.lock().await.on_click().await;
         });
     });

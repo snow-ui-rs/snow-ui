@@ -622,3 +622,198 @@ async fn mounted_password_form_submits_visible_values_and_resets_live_state() {
     snow_ui::launch(World::default);
     root.remove();
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn switch_reordering_preserves_page_identity_across_clones() {
+    use snow_ui::Element;
+    let mut original = pages();
+    original.switch_to(1);
+    let mut world = World::new(original.clone());
+    let mut next = original.clone();
+    next.children.reverse();
+    world.reconcile(next);
+    let Object::Element(Element::Switch(active)) = &world.root else {
+        unreachable!()
+    };
+    assert_eq!(active.active_index(), 0);
+    assert_eq!(original.active_index(), 1);
+    original.switch_to(0);
+    assert_eq!(active.active_index(), 1);
+    let mut removed = active.clone();
+    removed.children.pop();
+    world.reconcile(removed);
+    let Object::Element(Element::Switch(active)) = &world.root else {
+        unreachable!()
+    };
+    assert_eq!(active.active_index(), 0);
+    assert_eq!(original.active_index(), 1);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn initial_switch_selection_handles_insertions_duplicates_and_empty_lists() {
+    use snow_ui::Element;
+    let mut initial = pages();
+    initial.active = 1;
+    let mut world = World::new(initial.clone());
+    let mut next = initial.clone();
+    next.children.insert(0, "new".into());
+    world.reconcile(next.clone());
+    let selected = |world: &World| {
+        let Object::Element(Element::Switch(s)) = &world.root else {
+            unreachable!()
+        };
+        s.active_index()
+    };
+    assert_eq!(selected(&world), 2);
+    let duplicate = next.children.pop().unwrap();
+    next.children.insert(0, duplicate.clone());
+    next.children.insert(1, duplicate);
+    world.reconcile(next.clone());
+    assert_eq!(selected(&world), 2);
+    next.children.clear();
+    world.reconcile(next);
+    assert_eq!(selected(&world), 0);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn stalled_subscribers_are_bounded_and_do_not_block_other_receivers() {
+    use futures::FutureExt;
+    struct Tick;
+    impl Message for Tick {}
+    let bus = snow_ui::EventBus::new();
+    let mut slow = bus.subscribe::<Tick>();
+    let mut fast = bus.subscribe::<Tick>();
+    for _ in 0..10000 {
+        bus.send(Tick);
+        assert_eq!(fast.recv().now_or_never(), Some(Ok(())));
+    }
+    assert_eq!(fast.missed(), 0);
+    assert_eq!(slow.missed(), 10000 - 256);
+    for _ in 0..256 {
+        assert_eq!(slow.recv().now_or_never(), Some(Ok(())));
+    }
+    assert!(slow.recv().now_or_never().is_none());
+    bus.send(Tick);
+    assert_eq!(slow.recv().now_or_never(), Some(Ok(())));
+}
+
+async fn check_callback_pressure() {
+    use futures::{
+        StreamExt,
+        channel::{mpsc, oneshot},
+    };
+    use std::sync::Arc;
+    struct Work(usize);
+    impl Message for Work {}
+    struct Worker {
+        gate: Option<oneshot::Receiver<()>>,
+        progress: mpsc::UnboundedSender<usize>,
+    }
+    impl MessageHandler<Work> for Worker {
+        async fn handle(&mut self, work: &Work, _: &mut MessageContext) {
+            if let Some(gate) = self.gate.take() {
+                gate.await.unwrap();
+            }
+            self.progress.unbounded_send(work.0).unwrap();
+        }
+    }
+    let app = AppContext::new();
+    app.set_callback_limit(2.try_into().unwrap());
+    let bus = app.event_bus();
+    let (release, gate) = oneshot::channel();
+    let (progress, mut events) = mpsc::unbounded();
+    bus.register_handler::<_, Work>(Arc::new(HandlerMutex::new(Worker {
+        gate: Some(gate),
+        progress,
+    })));
+    for i in 0..10000 {
+        bus.send(Work(i));
+    }
+    assert_eq!(app.rejected_callbacks(), 9998);
+    release.send(()).unwrap();
+    assert_eq!(events.next().await, Some(0));
+    assert_eq!(events.next().await, Some(1));
+    bus.send(Work(10000));
+    assert_eq!(events.next().await, Some(10000));
+    assert_eq!(app.rejected_callbacks(), 9998);
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test]
+async fn overloaded_handlers_keep_fifo_order_and_recover() {
+    check_callback_pressure().await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn overloaded_handlers_keep_fifo_order_and_recover() {
+    snow_ui::runtime::run(async {
+        tokio::time::timeout(std::time::Duration::from_secs(3), check_callback_pressure())
+            .await
+            .unwrap();
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test]
+async fn detached_form_buttons_cannot_submit_or_reset_after_branch_exit() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    async fn flush() {
+        wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(
+            &wasm_bindgen::JsValue::NULL,
+        ))
+        .await
+        .unwrap();
+    }
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let root = doc.create_element("div").unwrap();
+    root.set_id("snow-root");
+    doc.body().unwrap().append_child(&root).unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let calls = count.clone();
+    let input = TextInput::default().with_value("original");
+    let form = Form {
+        children: vec![input.clone().into()],
+        submit_handler: Arc::new(move |_: &Form| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            async {}
+        }),
+        ..default()
+    };
+    let mut switch = Switch {
+        children: vec![form.into(), "other".into()],
+        ..default()
+    };
+    snow_ui::launch(|| World::new(switch.clone()));
+    let button = |selector| root.query_selector(selector).unwrap().unwrap();
+    let submit = button("button:first-child");
+    let reset = button("button:last-child");
+    let click = |node: &web_sys::Element| {
+        node.dispatch_event(&web_sys::Event::new("click").unwrap())
+            .unwrap()
+    };
+    switch.switch_to(1);
+    flush().await;
+    assert!(root.query_selector("form").unwrap().is_none());
+    input.value.set("edited".into());
+    click(&submit);
+    click(&reset);
+    flush().await;
+    assert_eq!(count.load(Ordering::Relaxed), 0);
+    assert_eq!(input.value.get(), "edited");
+    switch.switch_to(0);
+    flush().await;
+    click(&button("button:first-child"));
+    click(&button("button:last-child"));
+    flush().await;
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+    assert_eq!(input.value.get(), "original");
+    snow_ui::launch(World::default);
+    root.remove();
+}
