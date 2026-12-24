@@ -62,7 +62,7 @@ fn submit_handler_observes_values_updated_after_form_conversion() {
     };
 
     let world = World::new(form);
-    let Object::Element(snow_ui::Element::Form(form)) = world.root else {
+    let Object::Form(form) = world.root else {
         unreachable!()
     };
     field.value.set("snow-user".to_owned());
@@ -95,7 +95,7 @@ fn reset_button_restores_initial_values() {
         ..Form::default()
     };
     let world = World::new(form);
-    let Object::Element(snow_ui::Element::Form(form)) = world.root else {
+    let Object::Form(form) = world.root else {
         unreachable!()
     };
 
@@ -108,7 +108,7 @@ fn reset_button_restores_initial_values() {
 #[test]
 fn password_debug_redacts_initial_and_live_values() {
     let field = TextInput {
-        r#type: "Password",
+        input_type: InputType::Password,
         ..Default::default()
     }
     .with_value("initial-secret");
@@ -131,4 +131,24 @@ fn converting_a_form_does_not_register_or_retain_callbacks() {
     });
     drop(world);
     assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn input_types_use_html_names_in_form_json() {
+    assert_eq!(TextInput::default().input_type, InputType::Text);
+    for (input_type, expected) in [
+        (InputType::Text, "text"),
+        (InputType::Password, "password"),
+        (InputType::Email, "email"),
+        (InputType::Number, "number"),
+        (InputType::Search, "search"),
+        (InputType::Url, "url"),
+    ] {
+        let form = sample_form(TextInput {
+            input_type,
+            ..default()
+        });
+        let payload: serde_json::Value = serde_json::from_str(&form.to_json().unwrap()).unwrap();
+        assert_eq!(payload["fields"][0]["type"], expected);
+    }
 }

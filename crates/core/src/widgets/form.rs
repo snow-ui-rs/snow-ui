@@ -1,6 +1,6 @@
-use crate::elements::{Button, Element};
+use crate::Button;
 use crate::object::Object;
-use crate::traits::IntoObject;
+
 use crate::types::{HAlign, WidgetId};
 
 trait SubmitReturn {
@@ -104,14 +104,14 @@ impl Form {
     // branch selection before returning control to the event loop.
     fn submission_snapshot(&self) -> Self {
         fn freeze(children: &mut [Object]) {
-            for Object::Element(element) in children {
+            for element in children {
                 match element {
-                    Element::TextInput(field) => field.value = crate::State::new(field.value.get()),
-                    Element::Board(board) => freeze(&mut board.children),
-                    Element::Card(card) => freeze(&mut card.children),
-                    Element::Row(row) => freeze(&mut row.children),
-                    Element::Form(form) => freeze(&mut form.children),
-                    Element::Switch(switch) => {
+                    Object::TextInput(field) => field.value = crate::State::new(field.value.get()),
+                    Object::Board(board) => freeze(&mut board.children),
+                    Object::Card(card) => freeze(&mut card.children),
+                    Object::Row(row) => freeze(&mut row.children),
+                    Object::Form(form) => freeze(&mut form.children),
+                    Object::Switch(switch) => {
                         switch.active = switch.active_index();
                         switch.selection = Default::default();
                         freeze(&mut switch.children);
@@ -127,25 +127,25 @@ impl Form {
 
     fn collect_fields<'a>(obj: &'a Object, output: &mut Vec<&'a crate::widgets::TextInput>) {
         match obj {
-            Object::Element(Element::TextInput(input)) => {
+            Object::TextInput(input) => {
                 output.push(input);
             }
-            Object::Element(Element::Board(board)) => {
+            Object::Board(board) => {
                 for child in &board.children {
                     Self::collect_fields(child, output);
                 }
             }
-            Object::Element(Element::Row(row)) => {
+            Object::Row(row) => {
                 for child in &row.children {
                     Self::collect_fields(child, output);
                 }
             }
-            Object::Element(Element::Card(card)) => {
+            Object::Card(card) => {
                 for child in &card.children {
                     Self::collect_fields(child, output);
                 }
             }
-            Object::Element(Element::Switch(switch_)) => {
+            Object::Switch(switch_) => {
                 if let Some(child) = switch_.children.get(
                     switch_
                         .active_index()
@@ -182,7 +182,7 @@ impl Form {
                 serde_json::json!({
                     "name": field.name,
                     "label": field.label,
-                    "type": field.r#type,
+                    "type": field.input_type.as_str(),
                     "max_len": field.max_len,
                     "value": field.value.get(),
                 })
@@ -195,25 +195,25 @@ impl Form {
     pub fn reset_values(&self) {
         fn reset(obj: &Object) {
             match obj {
-                Object::Element(Element::TextInput(input)) => {
+                Object::TextInput(input) => {
                     input.value.set(input.initial_value.clone());
                 }
-                Object::Element(Element::Board(board)) => {
+                Object::Board(board) => {
                     for child in &board.children {
                         reset(child);
                     }
                 }
-                Object::Element(Element::Row(row)) => {
+                Object::Row(row) => {
                     for child in &row.children {
                         reset(child);
                     }
                 }
-                Object::Element(Element::Card(card)) => {
+                Object::Card(card) => {
                     for child in &card.children {
                         reset(child);
                     }
                 }
-                Object::Element(Element::Switch(switch_)) => {
+                Object::Switch(switch_) => {
                     if let Some(child) = switch_.children.get(
                         switch_
                             .active_index()
@@ -232,14 +232,8 @@ impl Form {
     }
 }
 
-impl From<Form> for Element {
-    fn from(form: Form) -> Self {
-        Element::Form(form)
-    }
-}
-
-impl IntoObject for Form {
-    fn into_object(self) -> Object {
-        Object::from(Element::from(self))
+impl crate::traits::IntoObject for Form {
+    fn into_object(self) -> crate::Object {
+        crate::Object::Form(self)
     }
 }

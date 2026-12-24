@@ -1,4 +1,4 @@
-//! A comprehensive example demonstrating login functionality.
+//! Local form demo. No credentials are sent or authenticated.
 
 use snow_ui::prelude::*;
 
@@ -11,9 +11,15 @@ struct LoginBoard {
 }
 
 async fn login(form: &Form) -> anyhow::Result<()> {
-    let json = form.to_json()?;
-    let server_api = ServerApi::new("https://httpbin.org/post");
-    server_api.post_json(&json).await?;
+    let values = form.values();
+    for name in ["username", "password"] {
+        anyhow::ensure!(
+            values
+                .iter()
+                .any(|(key, value)| key == name && !value.is_empty()),
+            "Missing {name}"
+        );
+    }
     event_bus().send(LoginSuccess {});
     Ok(())
 }
@@ -41,7 +47,7 @@ impl LoginBoard {
                             children: list![TextInput {
                                 label: "Password: ",
                                 name: "password",
-                                r#type: "password",
+                                input_type: InputType::Password,
                                 max_len: 20,
                             },],
                         },

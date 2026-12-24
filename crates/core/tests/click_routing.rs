@@ -26,7 +26,7 @@ impl ClickHandler for SecondButton {
 
 fn button_id(object: Object) -> WidgetId {
     match object {
-        Object::Element(snow_ui::Element::Button(button)) => button.id,
+        Object::Button(button) => button.id,
         other => panic!("expected button object, got {other:?}"),
     }
 }

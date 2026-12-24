@@ -1,4 +1,3 @@
-use crate::elements::Element;
 use crate::object::Object;
 use crate::types::WidgetId;
 use std::sync::{Arc, Mutex};
@@ -76,23 +75,17 @@ impl Switch {
     }
 }
 
-impl From<Switch> for Element {
-    fn from(switch: Switch) -> Self {
-        Element::Switch(switch)
-    }
-}
-
 impl crate::traits::IntoObject for Switch {
-    fn into_object(self) -> Object {
-        Object::from(Element::from(self))
+    fn into_object(self) -> crate::Object {
+        crate::Object::Switch(self)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Switch;
-    use crate::elements::Text;
     use crate::object::Object;
+    use crate::widgets::Text;
 
     #[test]
     fn cloned_switches_share_active_selection() {

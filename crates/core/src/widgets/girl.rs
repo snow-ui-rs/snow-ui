@@ -1,4 +1,3 @@
-use crate::elements::Element;
 use crate::types::WidgetId;
 
 #[derive(Debug, Clone)]
@@ -63,8 +62,8 @@ pub enum GirlActions {
     PrepareBreakfast,
 }
 
-impl From<Girl> for Element {
-    fn from(girl: Girl) -> Self {
-        Element::Girl(girl)
+impl crate::traits::IntoObject for Girl {
+    fn into_object(self) -> crate::Object {
+        crate::Object::Girl(self)
     }
 }

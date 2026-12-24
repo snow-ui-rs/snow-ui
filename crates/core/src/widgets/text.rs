@@ -1,4 +1,3 @@
-use crate::elements::Element;
 use crate::state::State;
 use crate::types::WidgetId;
 
@@ -55,8 +54,34 @@ impl Text {
     }
 }
 
-impl From<Text> for Element {
-    fn from(text: Text) -> Self {
-        Element::Text(text)
+impl crate::traits::IntoObject for Text {
+    fn into_object(self) -> crate::Object {
+        crate::Object::Text(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Text;
+    use crate::state::State;
+
+    #[test]
+    fn text_uses_bound_state_as_visible_text() {
+        let state = State::new(1u128);
+        let text = Text::from_state(&state);
+
+        assert_eq!(text.visible_text(), "1");
+        state.set(2);
+        assert_eq!(text.visible_text(), "2");
+    }
+
+    #[test]
+    fn text_without_state_uses_static_text() {
+        let text = Text {
+            text: "hello".into(),
+            ..Text::default()
+        };
+
+        assert_eq!(text.visible_text(), "hello");
     }
 }

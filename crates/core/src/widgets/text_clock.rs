@@ -1,4 +1,3 @@
-use crate::elements::Element;
 use crate::types::WidgetId;
 
 #[derive(Debug, Clone)]
@@ -148,8 +147,8 @@ const WEEKDAY_NAMES: [(&str, &str); 7] = [
     ("Sat", "Saturday"),
 ];
 
-impl From<TextClock> for Element {
-    fn from(clock: TextClock) -> Self {
-        Element::TextClock(clock)
+impl crate::traits::IntoObject for TextClock {
+    fn into_object(self) -> crate::Object {
+        crate::Object::TextClock(self)
     }
 }

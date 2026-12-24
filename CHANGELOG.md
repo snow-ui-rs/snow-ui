@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Breaking changes
+- Match widget variants directly on `Object`, such as `Object::Text(text)`. The `elements` module and `Element` enum are gone.
+- Replace `TextInput.r#type` strings with `TextInput.input_type` and an `InputType` variant.
+- Remove the `ServerApi` echo stub. The login example runs locally.
+
 ## [0.0.1] - 2026-09-27
 
 ### Added

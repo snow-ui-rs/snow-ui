@@ -1,11 +1,5 @@
 use snow_ui::prelude::*;
 
-fn id(object: &Object) -> WidgetId {
-    match object {
-        Object::Element(element) => element.id(),
-    }
-}
-
 #[test]
 fn every_builtin_widget_default_gets_a_distinct_id() {
     let ids = [
@@ -49,11 +43,11 @@ fn obj_and_list_macros_assign_ids_to_widgets_automatically() {
 
     assert_eq!(items.len(), 3);
     let all_ids = [
-        id(&single),
-        id(&tree),
-        id(&items[0]),
-        id(&items[1]),
-        id(&items[2]),
+        single.id(),
+        tree.id(),
+        items[0].id(),
+        items[1].id(),
+        items[2].id(),
     ];
     let unique = all_ids
         .into_iter()
@@ -61,16 +55,16 @@ fn obj_and_list_macros_assign_ids_to_widgets_automatically() {
 
     assert_eq!(unique.len(), all_ids.len());
     match &tree {
-        Object::Element(snow_ui::Element::Board(board)) => {
+        Object::Board(board) => {
             assert_eq!(board.children.len(), 1);
-            assert_ne!(board.id, id(&board.children[0]));
+            assert_ne!(board.id, board.children[0].id());
         }
         other => panic!("expected a Board object, got {other:?}"),
     }
     match &items[2] {
-        Object::Element(snow_ui::Element::Row(row)) => {
+        Object::Row(row) => {
             assert_eq!(row.children.len(), 1);
-            assert_ne!(row.id, id(&row.children[0]));
+            assert_ne!(row.id, row.children[0].id());
         }
         other => panic!("expected a Row object, got {other:?}"),
     }

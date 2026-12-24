@@ -20,4 +20,4 @@ pub use row::Row;
 pub use switch::Switch;
 pub use text::Text;
 pub use text_clock::TextClock;
-pub use text_input::TextInput;
+pub use text_input::{InputType, TextInput};

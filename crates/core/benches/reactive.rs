@@ -35,7 +35,7 @@ fn reactive(c: &mut Criterion) {
     let mut world = World::new(list.clone());
     list.children.reverse();
     world.reconcile(list.clone());
-    let Object::Element(snow_ui::Element::Board(result)) = &world.root else {
+    let Object::Board(result) = &world.root else {
         unreachable!()
     };
     assert_eq!(result.children[0].id(), last);

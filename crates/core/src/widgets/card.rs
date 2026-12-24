@@ -1,4 +1,3 @@
-use crate::elements::Element;
 use crate::object::Object;
 use crate::types::{HAlign, WidgetId};
 
@@ -19,8 +18,8 @@ impl Default for Card {
     }
 }
 
-impl From<Card> for Element {
-    fn from(card: Card) -> Self {
-        Element::Card(card)
+impl crate::traits::IntoObject for Card {
+    fn into_object(self) -> crate::Object {
+        crate::Object::Card(self)
     }
 }

@@ -1,5 +1,3 @@
-use crate::elements::Element;
-use crate::object::Object;
 use crate::types::WidgetId;
 
 #[derive(Debug, Clone)]
@@ -30,14 +28,8 @@ impl Button {
     }
 }
 
-impl From<Button> for Element {
-    fn from(button: Button) -> Self {
-        Element::Button(button)
-    }
-}
-
 impl crate::traits::IntoObject for Button {
-    fn into_object(self) -> Object {
-        Object::from(Element::from(self))
+    fn into_object(self) -> crate::Object {
+        crate::Object::Button(self)
     }
 }

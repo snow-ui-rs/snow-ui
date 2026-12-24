@@ -58,7 +58,7 @@ impl<E> crate::traits::IntoObject for IntervalTimer<E> {
     fn into_object(self) -> Object {
         let mut text = crate::widgets::Text::default();
         text.id = self.id;
-        Object::from(crate::elements::Element::from(text))
+        Object::Text(text)
     }
 }
 

@@ -17,7 +17,7 @@ fn textinput_has_label_and_form_is_available() {
         children: list![TextInput {
             label: "User:",
             name: "u",
-            r#type: "text",
+            input_type: InputType::Text,
             max_len: 10
         },],
     }];

@@ -1,13 +1,36 @@
-use crate::elements::Element;
-use crate::object::Object;
 use crate::types::WidgetId;
+
+/// HTML input kind. Desktop masks passwords and edits other kinds as text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputType {
+    #[default]
+    Text,
+    Password,
+    Email,
+    Number,
+    Search,
+    Url,
+}
+
+impl InputType {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Password => "password",
+            Self::Email => "email",
+            Self::Number => "number",
+            Self::Search => "search",
+            Self::Url => "url",
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct TextInput {
     pub id: WidgetId,
     pub label: &'static str,
     pub name: &'static str,
-    pub r#type: &'static str,
+    pub input_type: InputType,
     pub max_len: u32,
     /// Shared live value updated by each backend as the user types.
     pub value: crate::state::State<String>,
@@ -21,7 +44,7 @@ impl Default for TextInput {
             id: WidgetId::new(),
             label: "",
             name: "",
-            r#type: "text",
+            input_type: InputType::Text,
             max_len: 0,
             value: crate::state::State::default(),
             initial_value: String::new(),
@@ -38,21 +61,15 @@ impl TextInput {
     }
 }
 
-impl From<TextInput> for Element {
-    fn from(input: TextInput) -> Self {
-        Element::TextInput(input)
-    }
-}
-
 impl crate::traits::IntoObject for TextInput {
-    fn into_object(self) -> Object {
-        Object::from(Element::from(self))
+    fn into_object(self) -> crate::Object {
+        crate::Object::TextInput(self)
     }
 }
 
 impl TextInput {
     pub(crate) fn is_password(&self) -> bool {
-        self.r#type.eq_ignore_ascii_case("password")
+        self.input_type == InputType::Password
     }
 }
 
@@ -78,7 +95,7 @@ impl std::fmt::Debug for TextInput {
             .field("id", &self.id)
             .field("label", &self.label)
             .field("name", &self.name)
-            .field("type", &self.r#type)
+            .field("input_type", &self.input_type)
             .field("max_len", &self.max_len);
         if self.is_password() {
             field

@@ -1,4 +1,4 @@
-use crate::elements::{Element, Text};
+use crate::Text;
 use crate::object::Object;
 
 /// Clones share the value. Writes via set and update schedule a refresh
@@ -75,6 +75,6 @@ where
     T: Clone + std::fmt::Display + Send + Sync + 'static,
 {
     fn from(s: State<T>) -> Self {
-        Object::from(Element::from(Text::from_state(&s)))
+        Object::Text(Text::from_state(&s))
     }
 }

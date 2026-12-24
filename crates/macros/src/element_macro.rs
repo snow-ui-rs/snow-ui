@@ -226,10 +226,10 @@ fn gen_into_object(
                         let value = rc.try_lock().expect("new handler");
                         #registrations
                         #(value.#timer_fields.start();)*
-                        ::snow_ui::Object::from(::snow_ui::Element::Row(::snow_ui::Row {
+                        ::snow_ui::Object::Row(::snow_ui::Row {
                             children: vec![#(::snow_ui::Object::from(value.#visible_fields.clone())),*],
                             ..::std::default::Default::default()
-                        }))
+                        })
                     }
                 }
             }
@@ -311,17 +311,6 @@ fn gen_single_field_into_object(
         None => quote! { 0 },
     };
 
-    // Build the conversion body.  For buttons the value goes through `Element`; for
-    // everything else `.into()` suffices.
-    let (value_from_ref, value_from_self) = if is_button {
-        (
-            quote! { let e: ::snow_ui::Element = widget.into(); e.into() },
-            quote! { let e: ::snow_ui::Element = self.#accessor.into(); e.into() },
-        )
-    } else {
-        (quote! { widget.into() }, quote! { self.#accessor.into() })
-    };
-
     let button_click_registration = if is_button {
         quote! {
             let button = self.#accessor.clone();
@@ -332,10 +321,10 @@ fn gen_single_field_into_object(
         if is_timer {
             quote! {
                 self.#accessor.start();
-                #value_from_self
+                self.#accessor.into()
             }
         } else {
-            quote! { #value_from_self }
+            quote! { self.#accessor.into() }
         }
     };
 
@@ -350,7 +339,7 @@ fn gen_single_field_into_object(
                         let rc = ::std::sync::Arc::new(::snow_ui::HandlerMutex::new(self));
                         let widget = rc.try_lock().expect("new handler").#accessor.clone();
                         ::snow_ui::register_handlers_for_instance(&rc);
-                        #value_from_ref
+                        widget.into()
                     } else {
                         #button_click_registration
                     }
@@ -369,7 +358,7 @@ fn gen_single_field_into_object(
                     #(
                         ::snow_ui::event_bus().register_handler::<#name, #regs>(rc.clone());
                     )*
-                    #value_from_ref
+                    widget.into()
                 }
             }
         }

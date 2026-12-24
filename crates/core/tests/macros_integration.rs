@@ -1,4 +1,3 @@
-use snow_ui::Element;
 use snow_ui::prelude::*;
 
 // Verify `#[element]` generates the hidden default factory and `impl Default` for non-generic structs
@@ -41,9 +40,9 @@ fn element_renders_only_visible_fields() {
     let object = element.into_object();
 
     match object {
-        Object::Element(Element::Row(row)) => {
+        Object::Row(row) => {
             assert_eq!(row.children.len(), 1);
-            assert!(matches!(row.children[0], Object::Element(Element::Text(_))));
+            assert!(matches!(row.children[0], Object::Text(_)));
         }
         other => panic!("expected visible fields to render as a row, got {other:?}"),
     }

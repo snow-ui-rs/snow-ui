@@ -1,5 +1,4 @@
 use super::{Object, password::Password};
-use crate::Element;
 use crate::mount::Click;
 use crate::types::HAlign;
 use masonry::core::{NewWidget, WidgetTag};
@@ -13,9 +12,9 @@ use masonry::widgets::{
 };
 fn add_masonry_child(container: Flex, child: &Object, widget: NewWidget<Flex>) -> Flex {
     let h_align = match child {
-        Object::Element(Element::Card(card)) => card.h_align,
-        Object::Element(Element::Form(form)) => form.h_align,
-        Object::Element(Element::Row(row)) => row.h_align,
+        Object::Card(card) => card.h_align,
+        Object::Form(form) => form.h_align,
+        Object::Row(row) => row.h_align,
         _ => return container.with_fixed(widget),
     };
     let alignment = match h_align {
@@ -74,29 +73,28 @@ impl Object {
     ) -> NewWidget<Flex> {
         use crate::mount::Binding;
         let mut column = Flex::column();
-        let Object::Element(element) = self;
-        match element {
-            Element::Board(board) => {
+        match self {
+            Object::Board(board) => {
                 for child in &board.children {
                     column = add_masonry_child(column, child, child.mount_native(region));
                 }
                 return NewWidget::new(column)
                     .with_props(crate::Size::dimensions(board.width, board.height));
             }
-            Element::Card(card) => {
+            Object::Card(card) => {
                 for child in &card.children {
                     column = add_masonry_child(column, child, child.mount_native(region));
                 }
                 return NewWidget::new(column).with_props(Dimensions::width(Dim::MaxContent));
             }
-            Element::Row(row) => {
+            Object::Row(row) => {
                 let mut horizontal = Flex::row();
                 for child in &row.children {
                     horizontal = horizontal.with_fixed(child.mount_native(region));
                 }
                 return NewWidget::new(horizontal).with_props(Dimensions::width(Dim::MaxContent));
             }
-            Element::Form(form) => {
+            Object::Form(form) => {
                 for child in &form.children {
                     column = add_masonry_child(column, child, child.mount_native(region));
                 }
@@ -110,12 +108,12 @@ impl Object {
                 );
                 return NewWidget::new(column).with_props(Dimensions::width(Dim::MaxContent));
             }
-            Element::Switch(switch) => {
+            Object::Switch(switch) => {
                 let slot = WidgetTag::unique();
                 let contents = region.branch(switch, slot, Native::branch);
                 return NewWidget::new(column.with_fixed(contents)).with_tag(slot);
             }
-            Element::Text(text) => {
+            Object::Text(text) => {
                 let label = if text.state.is_some() {
                     let tag = WidgetTag::unique();
                     NewWidget::new(Label::new(region.bind_label(tag, text))).with_tag(tag)
@@ -124,17 +122,17 @@ impl Object {
                 };
                 column = column.with_fixed(label);
             }
-            Element::Button(button) => {
+            Object::Button(button) => {
                 column = column.with_fixed(region.platform.button(button, Click::Button(button.id)))
             }
-            Element::TextClock(clock) => {
+            Object::TextClock(clock) => {
                 let tag = WidgetTag::unique();
                 let value = clock.visible_text();
                 column =
                     column.with_fixed(NewWidget::new(Label::new(value.as_str())).with_tag(tag));
                 region.clocks.push(Binding::new(tag, clock.clone(), value));
             }
-            Element::Girl(_) => {
+            Object::Girl(_) => {
                 let rgba = image::load_from_memory(include_bytes!("../../assets/girl.png"))
                     .expect("failed to decode Girl image")
                     .to_rgba8();
@@ -152,7 +150,7 @@ impl Object {
                 column = column.with_fixed(NewWidget::new(image));
             }
 
-            Element::TextInput(input) => {
+            Object::TextInput(input) => {
                 let mut row = Flex::row();
                 if !input.label.is_empty() {
                     row = row.with_fixed(NewWidget::new(Label::new(input.label)));
@@ -248,7 +246,7 @@ mod field_tests {
     #[test]
     fn password_edits_are_masked_in_the_native_render_tree() {
         let field = TextInput {
-            r#type: "password",
+            input_type: crate::InputType::Password,
             max_len: 4,
             ..Default::default()
         }

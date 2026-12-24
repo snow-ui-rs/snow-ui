@@ -137,7 +137,12 @@ object does not register global callbacks. To act on a form from code, call
 captures the current field values and branch selection before asynchronous
 work begins.
 
-Use `r#type: "password"` to mask a field. The desktop editor draws dots,
+`TextInput.input_type` defaults to `InputType::Text`. The other variants are
+`Password`, `Email`, `Number`, `Search`, and `Url`. Web uses the corresponding
+HTML input type. Desktop edits all non-password fields as plain text.
+Validate values in your submit handler for consistent behavior across platforms.
+
+Use `input_type: InputType::Password` to mask a field. The desktop editor draws dots,
 accepts keyboard input, paste and committed IME text, and disables copying
 and cutting. Its accessibility value and the field's debug representation
 hide the password. `Form::values()` and `Form::to_json()` include the actual
@@ -423,9 +428,9 @@ fn main() {
 
 ---
 
-## Example: Login (forms, async handlers, ServerApi)
+## Example: Local login form
 
-A compact login example demonstrating `Form`, `TextInput`, `ServerApi` and `Switch` + message handling.
+This local demo switches pages when both fields are filled. It does not authenticate users or transmit credentials.
 
 ```rust
 use snow_ui::prelude::*;
@@ -439,10 +444,10 @@ struct LoginBoard {
 }
 
 async fn login(form: &Form) -> anyhow::Result<()> {
-    let json = form.to_json()?;
-    let server_api = ServerApi::new("https://httpbin.org/post");
-    let resp = server_api.post_json(json).await?;
-    println!("Server response: {}", resp);
+    let values = form.values();
+    for name in ["username", "password"] {
+        anyhow::ensure!(values.iter().any(|(key, value)| key == name && !value.is_empty()), "Missing {name}");
+    }
     event_bus().send(LoginSuccess {});
     Ok(())
 }
@@ -467,7 +472,7 @@ impl LoginBoard {
                             children: list![TextInput {
                                 label: "Password: ",
                                 name: "password",
-                                r#type: "password",
+                                input_type: InputType::Password,
                                 max_len: 20,
                             },],
                         },

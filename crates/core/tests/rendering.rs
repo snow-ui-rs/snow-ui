@@ -55,7 +55,7 @@ fn edits_survive_remount_and_reset_only_affects_visible_fields() {
         ..default()
     };
     switch.switch_to(1);
-    let Object::Element(snow_ui::Element::TextInput(field)) = &switch.children[1] else {
+    let Object::TextInput(field) = &switch.children[1] else {
         unreachable!()
     };
     field.value.set("edited".into());
@@ -85,7 +85,7 @@ async fn switching_preserves_sibling_focus_and_releases_detached_listeners() {
     root.set_id("snow-root");
     doc.body().unwrap().append_child(&root).unwrap();
     let switch = pages();
-    let Object::Element(snow_ui::Element::TextInput(first)) = &switch.children[0] else {
+    let Object::TextInput(first) = &switch.children[0] else {
         unreachable!()
     };
     let saved = first.value.clone();
@@ -158,7 +158,6 @@ async fn switching_preserves_sibling_focus_and_releases_detached_listeners() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn targeted_updates_and_broadcasts_use_widget_identity() {
-    use snow_ui::Element;
     let first = Button::new("first");
     let second = Button::new("second");
     let target = second.id;
@@ -170,25 +169,17 @@ fn targeted_updates_and_broadcasts_use_widget_identity() {
     world.set_button_text(Some(target), "edited");
     world.set_text(Some(target), "wrong type");
     world.set_button_text(Some(WidgetId::new()), "missing");
-    let Object::Element(Element::Row(row)) = &world.root else {
+    let Object::Row(row) = &world.root else {
         unreachable!()
     };
-    assert!(
-        matches!(&row.children[0], Object::Element(Element::Button(b)) if b.text.as_ref()=="first")
-    );
-    assert!(
-        matches!(&row.children[1], Object::Element(Element::Button(b)) if b.text.as_ref()=="edited")
-    );
+    assert!(matches!(&row.children[0], Object::Button(b) if b.text.as_ref()=="first"));
+    assert!(matches!(&row.children[1], Object::Button(b) if b.text.as_ref()=="edited"));
     world.set_text(None, "all");
-    let Object::Element(Element::Row(row)) = &world.root else {
+    let Object::Row(row) = &world.root else {
         unreachable!()
     };
-    assert!(
-        matches!(&row.children[1], Object::Element(Element::Button(b)) if b.text.as_ref()=="edited")
-    );
-    assert!(
-        matches!(&row.children[2], Object::Element(Element::Text(t)) if t.visible_text()=="all")
-    );
+    assert!(matches!(&row.children[1], Object::Button(b) if b.text.as_ref()=="edited"));
+    assert!(matches!(&row.children[2], Object::Text(t) if t.visible_text()=="all"));
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -270,19 +261,14 @@ fn macros_accept_owned_and_borrowed_labels() {
         ]
     };
     for item in &items[..3] {
-        assert!(
-            matches!(item, Object::Element(snow_ui::Element::Text(label)) if label.visible_text() == "雪")
-        );
+        assert!(matches!(item, Object::Text(label) if label.visible_text() == "雪"));
     }
-    assert!(
-        matches!(&items[3], Object::Element(snow_ui::Element::Button(button)) if button.text.as_ref() == "雪!")
-    );
+    assert!(matches!(&items[3], Object::Button(button) if button.text.as_ref() == "雪!"));
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn world_clones_share_live_fields_branches_and_application_data() {
-    use snow_ui::Element;
     let mut switch = pages();
     let world = World::new(switch.clone());
     let count = world.data.insert("count", 1usize);
@@ -290,17 +276,17 @@ fn world_clones_share_live_fields_branches_and_application_data() {
     count.set(9);
     assert_eq!(restored.data.get::<usize>("count").unwrap().get(), 9);
     switch.switch_to(1);
-    let Object::Element(Element::TextInput(input)) = &switch.children[1] else {
+    let Object::TextInput(input) = &switch.children[1] else {
         unreachable!()
     };
     input.value.set("still live".into());
-    let Object::Element(Element::Switch(saved)) = restored.root else {
+    let Object::Switch(saved) = restored.root else {
         panic!("lost switch")
     };
     assert_eq!(saved.id, switch.id);
     assert_eq!(saved.active_index(), 1);
     assert_eq!(saved.children.len(), 2);
-    let Object::Element(Element::TextInput(saved_input)) = &saved.children[1] else {
+    let Object::TextInput(saved_input) = &saved.children[1] else {
         panic!("lost input")
     };
     assert_eq!(saved_input.id, input.id);
@@ -446,7 +432,6 @@ fn captured_bus_does_not_keep_application_alive() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn reconcile_keeps_inputs_and_edits_in_the_new_order() {
-    use snow_ui::Element;
     let input = TextInput::default().with_value("before");
     let mut replacement = TextInput::default().with_value("default");
     replacement.id = input.id;
@@ -468,26 +453,19 @@ fn reconcile_keeps_inputs_and_edits_in_the_new_order() {
         ..default()
     });
     assert_eq!(world.data.get::<usize>("count").unwrap().get(), 42);
-    let Object::Element(Element::Board(board)) = world.root else {
+    let Object::Board(board) = world.root else {
         unreachable!()
     };
     assert!(matches!(board.width, Size::Pixels(90.)));
     assert_eq!(board.children.len(), 3);
-    assert!(
-        matches!(&board.children[0], Object::Element(Element::Button(b)) if b.text.as_ref()=="edited")
-    );
-    assert!(
-        matches!(&board.children[1], Object::Element(Element::Text(t)) if t.visible_text()=="added")
-    );
-    assert!(
-        matches!(&board.children[2], Object::Element(Element::TextInput(t)) if t.value.get()=="draft")
-    );
+    assert!(matches!(&board.children[0], Object::Button(b) if b.text.as_ref()=="edited"));
+    assert!(matches!(&board.children[1], Object::Text(t) if t.visible_text()=="added"));
+    assert!(matches!(&board.children[2], Object::TextInput(t) if t.value.get()=="draft"));
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn duplicate_sibling_ids_do_not_inherit_edits() {
-    use snow_ui::Element;
     let label = Text {
         text: "original".into(),
         ..default()
@@ -501,11 +479,11 @@ fn duplicate_sibling_ids_do_not_inherit_edits() {
         children: vec![label.clone().into(), label.into()],
         ..default()
     });
-    let Object::Element(Element::Row(row)) = world.root else {
+    let Object::Row(row) = world.root else {
         unreachable!()
     };
     for child in row.children {
-        assert!(matches!(child, Object::Element(Element::Text(t)) if t.visible_text()=="original"));
+        assert!(matches!(child, Object::Text(t) if t.visible_text()=="original"));
     }
 }
 
@@ -564,7 +542,7 @@ async fn mounted_password_form_submits_visible_values_and_resets_live_state() {
     root.set_id("snow-root");
     document.body().unwrap().append_child(&root).unwrap();
     let old = TextInput {
-        r#type: "password",
+        input_type: InputType::Password,
         ..default()
     }
     .with_value("old");
@@ -575,7 +553,7 @@ async fn mounted_password_form_submits_visible_values_and_resets_live_state() {
     old.value.set("edit".into());
     let field = TextInput {
         id: old.id,
-        r#type: "password",
+        input_type: InputType::Password,
         max_len: 4,
         ..default()
     }
@@ -626,14 +604,13 @@ async fn mounted_password_form_submits_visible_values_and_resets_live_state() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn switch_reordering_preserves_page_identity_across_clones() {
-    use snow_ui::Element;
     let mut original = pages();
     original.switch_to(1);
     let mut world = World::new(original.clone());
     let mut next = original.clone();
     next.children.reverse();
     world.reconcile(next);
-    let Object::Element(Element::Switch(active)) = &world.root else {
+    let Object::Switch(active) = &world.root else {
         unreachable!()
     };
     assert_eq!(active.active_index(), 0);
@@ -643,7 +620,7 @@ fn switch_reordering_preserves_page_identity_across_clones() {
     let mut removed = active.clone();
     removed.children.pop();
     world.reconcile(removed);
-    let Object::Element(Element::Switch(active)) = &world.root else {
+    let Object::Switch(active) = &world.root else {
         unreachable!()
     };
     assert_eq!(active.active_index(), 0);
@@ -653,7 +630,6 @@ fn switch_reordering_preserves_page_identity_across_clones() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn initial_switch_selection_handles_insertions_duplicates_and_empty_lists() {
-    use snow_ui::Element;
     let mut initial = pages();
     initial.active = 1;
     let mut world = World::new(initial.clone());
@@ -661,7 +637,7 @@ fn initial_switch_selection_handles_insertions_duplicates_and_empty_lists() {
     next.children.insert(0, "new".into());
     world.reconcile(next.clone());
     let selected = |world: &World| {
-        let Object::Element(Element::Switch(s)) = &world.root else {
+        let Object::Switch(s) = &world.root else {
             unreachable!()
         };
         s.active_index()

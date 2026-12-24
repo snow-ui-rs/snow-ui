@@ -1,4 +1,3 @@
-use crate::elements::Element;
 use crate::object::Object;
 use crate::types::{HAlign, Size, VAlign, VIEWPORT_HEIGHT, VIEWPORT_WIDTH, WidgetId};
 
@@ -44,8 +43,8 @@ impl Default for Board {
     }
 }
 
-impl From<Board> for Element {
-    fn from(board: Board) -> Self {
-        Element::Board(board)
+impl crate::traits::IntoObject for Board {
+    fn into_object(self) -> crate::Object {
+        crate::Object::Board(self)
     }
 }
